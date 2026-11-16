@@ -2,7 +2,7 @@
 
 API REST de VISEND, construite avec Python 3.13, Django 5.2 LTS, Django REST Framework et PostgreSQL 18.
 
-> **État :** socle technique et **modèle de données v1** (étape A1). Aucune API métier n'est encore exposée. Voir la documentation centrale dans `../docs/`.
+> **État :** modèle de données v1 (étape A1) et **catalogue vendeur filtré par niveau** (étape A2). Pas encore d'inscription ni de connexion par l'API. Voir la documentation centrale dans `../docs/`.
 
 ## Rôle du dépôt
 
@@ -58,6 +58,10 @@ Voir `.env.example`. Ce fichier ne contient que des valeurs fictives. **Ne jamai
 | `GET /healthz` | Santé du processus et de la base (200 ou 503) |
 | `GET /api/schema/`, `GET /api/docs/` | Schéma OpenAPI et Swagger UI. **Uniquement** si `API_DOCS_ENABLED=true` (local et staging) |
 | `/<DJANGO_ADMIN_URL>` | Admin Django, réservé aux superutilisateurs |
+| `GET /api/v1/seller/access` | Niveau visible, état de l'abonnement (actif, grâce, expiré), commande possible ou non et pourquoi (DEC-70, DEC-73, DEC-75) |
+| `GET /api/v1/seller/products` | Catalogue filtré par niveau (DEC-21, DEC-23). Paramètres `search`, `available=true`, pagination |
+| `GET /api/v1/seller/products/{id}` | Détail d'un produit visible ; 404 sinon |
+| `GET /api/v1/seller/products/{id}/media/{media_id}/download` | Téléchargement d'un média d'un produit visible (Nginx `X-Accel-Redirect` en production) |
 
 ## Contribuer
 

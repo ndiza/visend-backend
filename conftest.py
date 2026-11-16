@@ -42,6 +42,43 @@ def seller(make_seller):
 
 
 @pytest.fixture
+def subscribe(db):
+    """Abonne un vendeur à un niveau, payé, sur une période donnée (par défaut : en cours)."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.subscriptions.models import Subscription, SubscriptionPlan
+
+    def _subscribe(seller, level, *, starts_at=None, ends_at=None, status="active"):
+        now = timezone.now()
+        plan = SubscriptionPlan.objects.get(level=level)
+        return Subscription.objects.create(
+            seller=seller,
+            plan=plan,
+            price_xof=plan.price_xof,
+            starts_at=starts_at or now - timedelta(days=1),
+            ends_at=ends_at or now + timedelta(days=29),
+            status=status,
+        )
+
+    return _subscribe
+
+
+@pytest.fixture
+def seller_client(db):
+    """Client API connecté avec la session d'un vendeur."""
+    from rest_framework.test import APIClient
+
+    def _client(seller_profile):
+        client = APIClient()
+        client.force_login(seller_profile.user)
+        return client
+
+    return _client
+
+
+@pytest.fixture
 def product(db):
     return Product.objects.create(
         name="Montre",

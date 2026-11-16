@@ -2,5 +2,263 @@ openapi: 3.0.3
 info:
   title: VISEND API
   version: 0.1.0
-paths: {}
-components: {}
+paths:
+  /api/v1/seller/access:
+    get:
+      operationId: v1_seller_access_retrieve
+      description: État d'accès du vendeur, pour les bannières de l'interface (DEC-70,
+        DEC-73, DEC-75).
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SellerAccess'
+          description: ''
+  /api/v1/seller/products:
+    get:
+      operationId: v1_seller_products_list
+      parameters:
+      - in: query
+        name: available
+        schema:
+          type: boolean
+        description: 'true : produits en stock seulement'
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Recherche dans le nom et la description
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSellerProductList'
+          description: ''
+  /api/v1/seller/products/{public_id}:
+    get:
+      operationId: v1_seller_products_retrieve
+      parameters:
+      - in: query
+        name: available
+        schema:
+          type: boolean
+        description: 'true : produits en stock seulement'
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Recherche dans le nom et la description
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SellerProduct'
+          description: ''
+  /api/v1/seller/products/{public_id}/media/{media_id}/download:
+    get:
+      operationId: v1_seller_products_media_download_retrieve
+      description: |-
+        Téléchargement d'un média d'un produit visible (DEC-36, abus n° 3 de BR-CAT-06).
+
+        En production, Nginx sert le fichier après autorisation (X-Accel-Redirect, ADR-0009).
+        En développement local (DEBUG), Django le sert lui-même.
+      parameters:
+      - in: path
+        name: media_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+          description: ''
+components:
+  schemas:
+    KindEnum:
+      enum:
+      - image
+      - video
+      type: string
+      description: |-
+        * `image` - Image
+        * `video` - Vidéo
+    PaginatedSellerProductList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SellerProduct'
+    SellerAccess:
+      type: object
+      properties:
+        level:
+          type: integer
+          nullable: true
+        visibility_threshold_xof:
+          type: integer
+          nullable: true
+        subscription_state:
+          $ref: '#/components/schemas/SubscriptionStateEnum'
+        ends_at:
+          type: string
+          format: date-time
+          nullable: true
+        grace_until:
+          type: string
+          format: date-time
+          nullable: true
+        can_order:
+          type: boolean
+        reason:
+          type: string
+      required:
+      - can_order
+      - ends_at
+      - grace_until
+      - level
+      - reason
+      - subscription_state
+      - visibility_threshold_xof
+    SellerMedia:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        kind:
+          $ref: '#/components/schemas/KindEnum'
+        download_url:
+          type: string
+          readOnly: true
+      required:
+      - download_url
+      - id
+      - kind
+    SellerProduct:
+      type: object
+      description: 'Produit vu par un vendeur : prix, commission et stock exact (DEC-20,
+        DEC-66, DEC-77).'
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          maxLength: 200
+        description:
+          type: string
+        price_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        commission_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        stock_available:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+        is_available:
+          type: boolean
+          description: 'DEC-77 : un produit en rupture reste listé, marqué indisponible.'
+          readOnly: true
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/SellerMedia'
+          readOnly: true
+      required:
+      - commission_xof
+      - description
+      - id
+      - is_available
+      - media
+      - name
+      - price_xof
+    SubscriptionStateEnum:
+      enum:
+      - none
+      - active
+      - grace
+      - expired
+      type: string
+      description: |-
+        * `none` - none
+        * `active` - active
+        * `grace` - grace
+        * `expired` - expired
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: sessionid

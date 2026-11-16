@@ -1,0 +1,43 @@
+"""Accès aux routes vendeur : escalade de privilèges et architecture (testing-strategy §4)."""
+
+from pathlib import Path
+
+import pytest
+from rest_framework.test import APIClient
+
+SELLER_ROUTES = ["/api/v1/seller/products", "/api/v1/seller/access"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("url", SELLER_ROUTES)
+def test_anonymous_visitors_are_refused(url):
+    assert APIClient().get(url).status_code == 403
+
+
+@pytest.mark.parametrize("url", SELLER_ROUTES)
+def test_an_admin_is_not_a_seller(admin_user, url):
+    client = APIClient()
+    client.force_login(admin_user)
+
+    assert client.get(url).status_code == 403
+
+
+@pytest.mark.parametrize("url", SELLER_ROUTES)
+def test_a_user_without_seller_profile_is_refused(django_user_model, url):
+    user = django_user_model.objects.create_user(username="orphelin", password="Mdp-test-123")
+    client = APIClient()
+    client.force_login(user)
+
+    assert client.get(url).status_code == 403
+
+
+def test_seller_views_never_query_products_directly():
+    """backend-architecture §4 : toute lecture vendeur passe par catalog.selectors."""
+    root = Path(__file__).resolve().parent.parent / "apps"
+    offenders = [
+        str(path.relative_to(root))
+        for path in root.glob("*/api/*.py")
+        if "Product.objects" in path.read_text(encoding="utf-8")
+    ]
+
+    assert offenders == []

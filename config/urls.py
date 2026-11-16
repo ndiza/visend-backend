@@ -3,9 +3,15 @@ from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
+from apps.catalog.api.urls import urlpatterns as catalog_urls
 from apps.core.views import healthz
+from apps.subscriptions.api.views import SellerAccessView
 
-api_v1: list = []  # Les endpoints métier seront ajoutés en Phase 4 (docs/api/api-specification.md).
+# Endpoints métier (docs/api/api-specification.md).
+api_v1: list = [
+    path("seller/access", SellerAccessView.as_view(), name="seller-access"),
+    *catalog_urls,
+]
 
 urlpatterns = [
     path("healthz", healthz, name="healthz"),

@@ -66,7 +66,7 @@ def _media_path(instance, filename):
     return f"products/{uuid.uuid4().hex}.{extension}"
 
 
-class ProductMedia(TimeStampedModel):
+class ProductMedia(PublicIdModel, TimeStampedModel):
     """Image ou vidéo marketing d'un produit (DEC-36, DEC-40, ADR-0009).
 
     L'accès vendeur passe par l'API, qui contrôle la visibilité. Le type réel du fichier
