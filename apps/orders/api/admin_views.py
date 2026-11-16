@@ -13,13 +13,19 @@ from rest_framework.response import Response
 from apps.audit.services import record
 from apps.core.exceptions import error_response
 from apps.core.permissions import IsAdminRole
+from apps.logistics.models import DeliveryAttempt
+from apps.logistics.services import (
+    confirm_cash_remittance,
+    confirm_mobile_payment,
+    record_delivery,
+)
 from apps.orders.api.serializers import SellerOrderDetailSerializer
 from apps.orders.api.views import _order_error
 from apps.orders.models import Order
 from apps.orders.services import OrderError, cancel_order_by_admin, transition
 
 S = Order.Status
-ADMIN_STEPS = {S.CONFIRMED, S.PREPARING, S.SHIPPING, S.CANCELLED}
+ADMIN_STEPS = {S.CONFIRMED, S.PREPARING, S.SHIPPING, S.CANCELLED, S.RETURNED}
 
 
 class AdminOrderSerializer(SellerOrderDetailSerializer):
@@ -34,6 +40,24 @@ class AdminOrderSerializer(SellerOrderDetailSerializer):
 
     def get_carrier(self, order) -> dict:
         return {"kind": order.carrier_kind, "name": order.carrier_name}
+
+
+class KeptLineSerializer(serializers.Serializer):
+    product_id = serializers.UUIDField()
+    quantity = serializers.IntegerField(min_value=0)
+
+
+class DeliverySerializer(serializers.Serializer):
+    outcome = serializers.ChoiceField(DeliveryAttempt.Outcome.choices)
+    kept = KeptLineSerializer(many=True, required=False)
+    amount_collected_xof = serializers.IntegerField(min_value=0, required=False)
+    note = serializers.CharField(max_length=255, required=False, allow_blank=True)
+
+
+class MobilePaymentSerializer(serializers.Serializer):
+    wallet = serializers.ChoiceField(["wave", "orange_money"])
+    provider_reference = serializers.CharField(max_length=128)
+    amount_xof = serializers.IntegerField(min_value=1)
 
 
 class TransitionSerializer(serializers.Serializer):
@@ -107,3 +131,52 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
         except OrderError as exc:
             return _order_error(request, exc)
         return Response(AdminOrderSerializer(order).data)
+
+    # --- Livraison et encaissement (étape A4b, SC-35, SC-36) ------------------------------
+
+    def _act(self, request, func, action_name, **kwargs):
+        order = self.get_object()
+        before = {"status": order.status}
+        try:
+            with transaction.atomic():
+                order = func(order, admin=request.user, **kwargs)
+                record(
+                    request.user, action_name, order, before=before, after={"status": order.status}
+                )
+        except OrderError as exc:
+            return _order_error(request, exc)
+        order.refresh_from_db()
+        return Response(AdminOrderSerializer(order).data)
+
+    @extend_schema(request=DeliverySerializer, responses=AdminOrderSerializer)
+    @action(detail=True, methods=["post"])
+    def delivery(self, request, public_id=None):
+        payload = DeliverySerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        return self._act(
+            request,
+            record_delivery,
+            "order.delivery_recorded",
+            outcome=data["outcome"],
+            kept={k["product_id"]: k["quantity"] for k in data.get("kept", [])},
+            amount_collected_xof=data.get("amount_collected_xof"),
+            note=data.get("note", ""),
+        )
+
+    @extend_schema(request=None, responses=AdminOrderSerializer)
+    @action(detail=True, methods=["post"], url_path="cash-remittance")
+    def cash_remittance(self, request, public_id=None):
+        return self._act(request, confirm_cash_remittance, "order.cash_remitted")
+
+    @extend_schema(request=MobilePaymentSerializer, responses=AdminOrderSerializer)
+    @action(detail=True, methods=["post"], url_path="mobile-payment")
+    def mobile_payment(self, request, public_id=None):
+        payload = MobilePaymentSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        return self._act(
+            request,
+            confirm_mobile_payment,
+            "order.mobile_payment_confirmed",
+            **payload.validated_data,
+        )

@@ -29,6 +29,8 @@ _ERROR_STATUS = {
     "cancellation_not_allowed": status.HTTP_409_CONFLICT,
     "invalid_transition": status.HTTP_409_CONFLICT,
     "not_found": status.HTTP_404_NOT_FOUND,
+    "amount_mismatch": status.HTTP_409_CONFLICT,
+    "already_remitted": status.HTTP_409_CONFLICT,
 }
 
 

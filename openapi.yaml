@@ -3,6 +3,40 @@ info:
   title: VISEND API
   version: 0.1.0
 paths:
+  /api/v1/admin/commissions:
+    get:
+      operationId: v1_admin_commissions_list
+      description: 'Commissions triées par échéance (DEC-63) : les plus urgentes en
+        tête.'
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: due, approved, paid
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCommissionList'
+          description: ''
   /api/v1/admin/orders:
     get:
       operationId: v1_admin_orders_list
@@ -87,6 +121,147 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdminOrder'
           description: ''
+  /api/v1/admin/orders/{public_id}/cash-remittance:
+    post:
+      operationId: v1_admin_orders_cash_remittance_create
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: seller
+        schema:
+          type: string
+        description: Identifiant public du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      - in: query
+        name: zone
+        schema:
+          type: string
+          enum:
+          - dakar
+          - outside
+        description: Dakar ou hors Dakar
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrder'
+          description: ''
+  /api/v1/admin/orders/{public_id}/delivery:
+    post:
+      operationId: v1_admin_orders_delivery_create
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: seller
+        schema:
+          type: string
+        description: Identifiant public du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      - in: query
+        name: zone
+        schema:
+          type: string
+          enum:
+          - dakar
+          - outside
+        description: Dakar ou hors Dakar
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Delivery'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Delivery'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Delivery'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrder'
+          description: ''
+  /api/v1/admin/orders/{public_id}/mobile-payment:
+    post:
+      operationId: v1_admin_orders_mobile_payment_create
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: seller
+        schema:
+          type: string
+        description: Identifiant public du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      - in: query
+        name: zone
+        schema:
+          type: string
+          enum:
+          - dakar
+          - outside
+        description: Dakar ou hors Dakar
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MobilePayment'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MobilePayment'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MobilePayment'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrder'
+          description: ''
   /api/v1/admin/orders/{public_id}/transitions:
     post:
       operationId: v1_admin_orders_transitions_create
@@ -137,6 +312,120 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AdminOrder'
+          description: ''
+  /api/v1/admin/payouts:
+    get:
+      operationId: v1_admin_payouts_list
+      description: 'DEC-62 : versement validé par l''admin, un par un ou par lot.
+        Virement manuel (PD-08).'
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPayoutList'
+          description: ''
+    post:
+      operationId: v1_admin_payouts_create
+      description: 'DEC-62 : versement validé par l''admin, un par un ou par lot.
+        Virement manuel (PD-08).'
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayoutCreate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PayoutCreate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PayoutCreate'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payout'
+          description: ''
+  /api/v1/admin/payouts/{idempotency_key}/failed:
+    post:
+      operationId: v1_admin_payouts_failed_create
+      description: 'DEC-62 : versement validé par l''admin, un par un ou par lot.
+        Virement manuel (PD-08).'
+      parameters:
+      - in: path
+        name: idempotency_key
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payout'
+          description: ''
+  /api/v1/admin/payouts/{idempotency_key}/succeeded:
+    post:
+      operationId: v1_admin_payouts_succeeded_create
+      description: 'DEC-62 : versement validé par l''admin, un par un ou par lot.
+        Virement manuel (PD-08).'
+      parameters:
+      - in: path
+        name: idempotency_key
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayoutReference'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PayoutReference'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PayoutReference'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payout'
           description: ''
   /api/v1/admin/sellers:
     get:
@@ -495,6 +784,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SellerAccess'
+          description: ''
+  /api/v1/seller/commissions:
+    get:
+      operationId: v1_seller_commissions_list
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCommissionList'
+          description: ''
+  /api/v1/seller/commissions/summary:
+    get:
+      operationId: v1_seller_commissions_summary_retrieve
+      description: 'SC-17 : dues, versées, prochain versement, montant restant dû
+        (DEC-85).'
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommissionSummary'
           description: ''
   /api/v1/seller/delivery-cities:
     get:
@@ -939,6 +1271,79 @@ components:
       description: |-
         * `visend_courier` - Livreur VISEND
         * `external_carrier` - Transporteur extérieur
+    Commission:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        order_id:
+          type: string
+          format: uuid
+          readOnly: true
+        seller:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        amount_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        deducted_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        net_xof:
+          type: integer
+          readOnly: true
+        due_at:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/CommissionStatusEnum'
+        payout_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+      required:
+      - amount_xof
+      - due_at
+      - id
+      - net_xof
+      - order_id
+      - payout_id
+      - seller
+    CommissionStatusEnum:
+      enum:
+      - due
+      - approved
+      - paid
+      type: string
+      description: |-
+        * `due` - Due
+        * `approved` - Validée par l'admin
+        * `paid` - Versée
+    CommissionSummary:
+      type: object
+      properties:
+        due_xof:
+          type: integer
+        paid_xof:
+          type: integer
+        next_due_at:
+          type: string
+          format: date-time
+          nullable: true
+        outstanding_charges_xof:
+          type: integer
+      required:
+      - due_xof
+      - next_due_at
+      - outstanding_charges_xof
+      - paid_xof
     CustomerInput:
       type: object
       description: 'Client final (DEC-67) : 5 champs obligatoires, 3 facultatifs.'
@@ -972,6 +1377,23 @@ components:
       - landmark
       - name
       - phone
+    Delivery:
+      type: object
+      properties:
+        outcome:
+          $ref: '#/components/schemas/OutcomeEnum'
+        kept:
+          type: array
+          items:
+            $ref: '#/components/schemas/KeptLine'
+        amount_collected_xof:
+          type: integer
+          minimum: 0
+        note:
+          type: string
+          maxLength: 255
+      required:
+      - outcome
     DeliveryCity:
       type: object
       properties:
@@ -991,6 +1413,18 @@ components:
       required:
       - id
       - name
+    KeptLine:
+      type: object
+      properties:
+        product_id:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          minimum: 0
+      required:
+      - product_id
+      - quantity
     KindEnum:
       enum:
       - image
@@ -1038,6 +1472,21 @@ components:
       - id
       - role
       - username
+    MobilePayment:
+      type: object
+      properties:
+        wallet:
+          $ref: '#/components/schemas/WalletEnum'
+        provider_reference:
+          type: string
+          maxLength: 128
+        amount_xof:
+          type: integer
+          minimum: 1
+      required:
+      - amount_xof
+      - provider_reference
+      - wallet
     OrderCreate:
       type: object
       properties:
@@ -1125,6 +1574,18 @@ components:
         * `cancelled` - Annulée
         * `delivery_failed` - Échec de livraison
         * `returned` - Retournée
+    OutcomeEnum:
+      enum:
+      - delivered
+      - refused
+      - unreachable
+      - other
+      type: string
+      description: |-
+        * `delivered` - Livrée (en tout ou en partie)
+        * `refused` - Refus total
+        * `unreachable` - Client absent ou injoignable
+        * `other` - Autre
     PaginatedAdminOrderList:
       type: object
       required:
@@ -1171,6 +1632,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AdminSeller'
+    PaginatedCommissionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Commission'
+    PaginatedPayoutList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Payout'
     PaginatedSellerOrderList:
       type: object
       required:
@@ -1217,6 +1724,76 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SellerProduct'
+    Payout:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        amount_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        provider:
+          type: string
+          maxLength: 32
+        provider_reference:
+          type: string
+          maxLength: 128
+        payout_wallet:
+          type: string
+          maxLength: 16
+        payout_phone:
+          type: string
+          maxLength: 20
+        status:
+          $ref: '#/components/schemas/PayoutStatusEnum'
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - amount_xof
+      - created_at
+      - id
+      - payout_phone
+      - payout_wallet
+      - provider
+    PayoutCreate:
+      type: object
+      properties:
+        commission_ids:
+          type: array
+          items:
+            type: integer
+      required:
+      - commission_ids
+    PayoutReference:
+      type: object
+      properties:
+        provider_reference:
+          type: string
+          maxLength: 128
+      required:
+      - provider_reference
+    PayoutStatusEnum:
+      enum:
+      - pending
+      - processing
+      - succeeded
+      - failed
+      type: string
+      description: |-
+        * `pending` - En attente
+        * `processing` - En cours
+        * `succeeded` - Réussi
+        * `failed` - Échoué
     PayoutWalletEnum:
       enum:
       - wave
@@ -1499,12 +2076,14 @@ components:
       - cancelled
       - confirmed
       - preparing
+      - returned
       - shipping
       type: string
       description: |-
         * `cancelled` - cancelled
         * `confirmed` - confirmed
         * `preparing` - preparing
+        * `returned` - returned
         * `shipping` - shipping
     Transition:
       type: object
@@ -1537,6 +2116,14 @@ components:
       - payout_account_name
       - payout_phone
       - payout_wallet
+    WalletEnum:
+      enum:
+      - wave
+      - orange_money
+      type: string
+      description: |-
+        * `wave` - wave
+        * `orange_money` - orange_money
   securitySchemes:
     cookieAuth:
       type: apiKey

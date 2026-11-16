@@ -62,6 +62,8 @@ class Commission(TimeStampedModel):
     )
     seller = models.ForeignKey(SellerProfile, on_delete=models.PROTECT, related_name="commissions")
     amount_xof = models.PositiveBigIntegerField()
+    # DEC-85 : part retenue pour rembourser une somme due par le vendeur (refus total).
+    deducted_xof = models.PositiveBigIntegerField(default=0)
     due_at = models.DateTimeField()
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.DUE)
     approved_by = models.ForeignKey(
@@ -87,12 +89,56 @@ class Commission(TimeStampedModel):
             ),
             # DEC-62 : rien n'est versé sans validation d'un admin.
             models.CheckConstraint(
-                condition=Q(status="due") | Q(approved_by__isnull=False, approved_at__isnull=False),
+                # Exception : une commission entièrement retenue (DEC-85) n'est pas versée.
+                condition=Q(status="due")
+                | Q(approved_by__isnull=False, approved_at__isnull=False)
+                | Q(deducted_xof=models.F("amount_xof")),
                 name="commission_approved_by_admin",
             ),
+            # Versée par un versement, ou entièrement absorbée par une retenue (DEC-85).
             models.CheckConstraint(
-                condition=~Q(status="paid") | Q(payout__isnull=False),
+                condition=~Q(status="paid")
+                | Q(payout__isnull=False)
+                | Q(deducted_xof=models.F("amount_xof")),
                 name="commission_paid_has_payout",
+            ),
+            models.CheckConstraint(
+                condition=Q(deducted_xof__lte=models.F("amount_xof")),
+                name="commission_deduction_not_above_amount",
             ),
         ]
         indexes = [models.Index(fields=["status", "due_at"], name="commission_due_queue_idx")]
+
+    @property
+    def net_xof(self) -> int:
+        return self.amount_xof - self.deducted_xof
+
+
+class SellerCharge(TimeStampedModel):
+    """Somme due par un vendeur, retenue sur ses commissions suivantes (DEC-84, DEC-85).
+
+    Le reste non encore retenu est reporté et affiché au vendeur (« montant restant dû »).
+    """
+
+    class Reason(models.TextChoices):
+        REFUSAL_TRANSPORT = "refusal_transport", "Transport aller-retour d'un refus total"
+
+    seller = models.ForeignKey(SellerProfile, on_delete=models.PROTECT, related_name="charges")
+    order = models.ForeignKey("orders.Order", on_delete=models.PROTECT, related_name="charges")
+    reason = models.CharField(max_length=32, choices=Reason.choices)
+    amount_xof = models.PositiveBigIntegerField()
+    settled_xof = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(amount_xof__gt=0), name="charge_amount_positive"),
+            models.CheckConstraint(
+                condition=Q(settled_xof__lte=models.F("amount_xof")),
+                name="charge_settled_not_above_amount",
+            ),
+            models.UniqueConstraint(fields=["order", "reason"], name="charge_once_per_order"),
+        ]
+
+    @property
+    def remaining_xof(self) -> int:
+        return self.amount_xof - self.settled_xof

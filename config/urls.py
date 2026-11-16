@@ -5,6 +5,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from apps.accounts.api.urls import urlpatterns as account_urls
 from apps.catalog.api.urls import urlpatterns as catalog_urls
+from apps.commissions.api.urls import urlpatterns as commission_urls
 from apps.core.views import healthz
 from apps.logistics.api.views import SellerDeliveryCityListView
 from apps.orders.api.urls import urlpatterns as order_urls
@@ -21,6 +22,7 @@ api_v1: list = [
     *account_urls,
     *catalog_urls,
     *order_urls,
+    *commission_urls,
 ]
 
 urlpatterns = [

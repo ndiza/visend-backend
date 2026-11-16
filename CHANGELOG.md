@@ -48,6 +48,12 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnement
   - Commandes : file avec filtres, étapes confirmer / préparer / expédier (livreur ou transporteur obligatoire, DEC-52) / annuler, en une transaction avec journal d'audit.
   - Service `audit.record` ; champ `review_note` sur le profil vendeur.
   - 338 tests, couverture de 97 %.
+- **Livraison, encaissement et commissions (étape A4b)** :
+  - Saisie de la livraison : produits gardés ligne par ligne (refus partiel, produits refusés remis en stock), espèces contrôlées dans Dakar, refus total et absence.
+  - Remise des espèces confirmée par l'admin (Dakar) et paiement mobile confirmé par l'admin (hors Dakar, transport dû en entier) : commande payée et commission créée par exemplaire gardé, due 24 h ouvrées après (lundi à vendredi).
+  - Refus total hors de Dakar : somme due de 2 × le tarif de la ville après les 3 mois suivant l'inscription ; retenue sur les commissions suivantes, reste reporté et affiché au vendeur.
+  - Versements validés par l'admin (un ou par lot), virement manuel, succès ou échec ; commissions gelées pour un vendeur suspendu ; « Commission versée » sur la commande.
+  - 357 tests.
 - Hachage des mots de passe en Argon2. Réglages de production durcis (vérifiés par `check --deploy`).
 - Contrat OpenAPI vide `openapi.yaml`.
 - Docker (cibles `dev` et `prod`), `compose.test.yml`, Makefile, ruff, pytest, coverage.

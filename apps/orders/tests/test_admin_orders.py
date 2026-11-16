@@ -118,7 +118,7 @@ def test_dec65_the_admin_cancels_during_preparation(admin_client, make_order, wa
     assert watch.stock_available == 10
 
 
-@pytest.mark.parametrize("target", ["delivered", "paid", "returned"])
+@pytest.mark.parametrize("target", ["delivered", "paid"])
 def test_delivery_and_payment_steps_are_not_available_here(admin_client, make_order, target):
     response = _step(admin_client, make_order(), to_status=target)
 

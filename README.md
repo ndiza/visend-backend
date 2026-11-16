@@ -68,6 +68,10 @@ Voir `.env.example`. Ce fichier ne contient que des valeurs fictives. **Ne jamai
 | `GET /api/v1/admin/sellers/{id}/id-document` | CNI, admin seulement, sans cache ; **chaque consultation est journalisée** |
 | `GET /api/v1/admin/orders` · `GET /api/v1/admin/orders/{id}` | File des commandes (filtres `status`, `zone`, `seller`), les plus anciennes d'abord |
 | `POST /api/v1/admin/orders/{id}/transitions` | Confirmer, préparer, expédier (livreur ou transporteur obligatoire), annuler ; journal d'audit |
+| `POST /api/v1/admin/orders/{id}/delivery` | Résultat de livraison : produits gardés (refus partiel), espèces encaissées dans Dakar, ou refus total / absent |
+| `POST /api/v1/admin/orders/{id}/cash-remittance` · `mobile-payment` | Remise des espèces (Dakar) ou paiement Wave / Orange Money reçu (hors Dakar) : commande payée, commission créée |
+| `GET /api/v1/admin/commissions` · `POST /api/v1/admin/payouts` · `…/succeeded` · `…/failed` | Commissions par échéance ; versement validé par l'admin (un ou par lot), virement manuel tant que PD-08 n'est pas tranchée |
+| `GET /api/v1/seller/commissions` · `GET /api/v1/seller/commissions/summary` | Mes commissions ; dues, versées, prochaine échéance, **montant restant dû** (DEC-85) |
 | `GET /api/v1/seller/access` | Niveau visible, état de l'abonnement (actif, grâce, expiré), commande possible ou non et pourquoi (DEC-70, DEC-73, DEC-75) |
 | `GET /api/v1/seller/products` | Catalogue filtré par niveau (DEC-21, DEC-23). Paramètres `search`, `available=true`, pagination |
 | `GET /api/v1/seller/products/{id}` | Détail d'un produit visible ; 404 sinon |

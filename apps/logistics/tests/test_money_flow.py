@@ -1,0 +1,372 @@
+"""Circuit de l'argent : livraison, encaissement, commission, retenue, versement (A4b)."""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.accounts.models import SellerProfile
+from apps.catalog.models import Product
+from apps.commissions.models import Commission, Payout, SellerCharge
+from apps.core.working_time import add_months, add_working_hours
+from apps.orders.models import Order
+from apps.orders.services import CustomerInfo, OrderLineRequest, create_order, transition
+
+ORDERS = "/api/v1/admin/orders"
+
+
+# --- Délais (DEC-63)
+
+
+@pytest.mark.parametrize(
+    ("start", "expected"),
+    [
+        (datetime(2026, 11, 16, 9, tzinfo=UTC), datetime(2026, 11, 17, 9, tzinfo=UTC)),  # lun → mar
+        (
+            datetime(2026, 11, 20, 15, tzinfo=UTC),
+            datetime(2026, 11, 23, 15, tzinfo=UTC),
+        ),  # ven → lun
+        (
+            datetime(2026, 11, 21, 10, tzinfo=UTC),
+            datetime(2026, 11, 24, 0, tzinfo=UTC),
+        ),  # sam → mar
+    ],
+)
+def test_dec63_24_working_hours_monday_to_friday(start, expected):
+    assert add_working_hours(start, 24) == expected
+
+
+def test_add_months_keeps_the_last_day_of_short_months():
+    assert add_months(datetime(2026, 11, 30, tzinfo=UTC), 3) == datetime(2027, 2, 28, tzinfo=UTC)
+
+
+# --- Mise en place
+
+
+@pytest.fixture
+def admin_client(admin_user):
+    client = APIClient()
+    client.force_login(admin_user)
+    return client
+
+
+@pytest.fixture
+def watch(db):
+    return Product.objects.create(
+        name="Montre",
+        description="d",
+        price_xof=15_000,
+        commission_xof=3_000,
+        stock_available=10,
+        status="published",
+    )
+
+
+@pytest.fixture
+def bag(db):
+    return Product.objects.create(
+        name="Sac",
+        description="d",
+        price_xof=22_000,
+        commission_xof=7_500,
+        stock_available=10,
+        status="published",
+    )
+
+
+@pytest.fixture
+def seller(make_ordering_seller):
+    s = make_ordering_seller(level=1)
+    s.payout_wallet, s.payout_phone, s.payout_account_name = "wave", "+221770000001", "Vendeur"
+    s.save()
+    return s
+
+
+@pytest.fixture
+def shipped(seller, admin_user, dakar):
+    def _make(lines, city=dakar):
+        order = create_order(
+            seller=seller,
+            lines=[OrderLineRequest(p.public_id, q) for p, q in lines],
+            customer=CustomerInfo("Awa", "+221770000001", "Médina", "Mosquée"),
+            delivery_city_id=city.id,
+        ).order
+        order.carrier_kind = "visend_courier"
+        order.save()
+        for step in ("confirmed", "preparing", "shipping"):
+            transition(order, step, actor=admin_user)
+        return order
+
+    return _make
+
+
+def _deliver(client, order, kept, amount=None):
+    payload = {
+        "outcome": "delivered",
+        "kept": [{"product_id": str(p.public_id), "quantity": q} for p, q in kept],
+    }
+    if amount is not None:
+        payload["amount_collected_xof"] = amount
+    return client.post(f"{ORDERS}/{order.public_id}/delivery", payload, format="json")
+
+
+def _stock(product):
+    product.refresh_from_db()
+    return product.stock_available
+
+
+# --- Dakar : espèces
+
+
+def test_dakar_full_flow_from_delivery_to_commission_paid(admin_client, shipped, watch, seller):
+    order = shipped([(watch, 2)])
+
+    body = _deliver(admin_client, order, [(watch, 2)], amount=30_000).json()
+    assert body["status_label"] == "Livrée, en attente de remise"
+
+    body = admin_client.post(f"{ORDERS}/{order.public_id}/cash-remittance").json()
+    assert body["status"] == "paid"
+    commission = Commission.objects.get(order=order)
+    assert (commission.amount_xof, commission.status) == (6_000, "due")
+
+    payout = admin_client.post(
+        "/api/v1/admin/payouts", {"commission_ids": [commission.id]}, format="json"
+    ).json()
+    assert (payout["amount_xof"], payout["status"], payout["payout_phone"]) == (
+        6_000,
+        "pending",
+        "+221770000001",
+    )
+    done = admin_client.post(
+        f"/api/v1/admin/payouts/{payout['id']}/succeeded",
+        {"provider_reference": "WV-123"},
+        format="json",
+    ).json()
+    assert done["status"] == "succeeded"
+    order.refresh_from_db()
+    assert order.status == Order.Status.COMMISSION_PAID
+
+
+def test_dec50_the_cash_must_match_the_kept_products(admin_client, shipped, watch):
+    order = shipped([(watch, 2)])
+
+    response = _deliver(admin_client, order, [(watch, 2)], amount=29_000)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["details"] == {"expected_xof": 30_000, "received_xof": 29_000}
+    order.refresh_from_db()
+    assert order.status == Order.Status.SHIPPING  # rien n'a été enregistré
+
+
+def test_dec63_the_commission_is_due_24_working_hours_after_remittance(
+    admin_client, shipped, watch
+):
+    order = shipped([(watch, 1)])
+    _deliver(admin_client, order, [(watch, 1)], amount=15_000)
+    admin_client.post(f"{ORDERS}/{order.public_id}/cash-remittance")
+
+    commission = Commission.objects.get(order=order)
+    remitted_at = order.cash_remittance.remitted_at
+    assert commission.due_at == add_working_hours(remitted_at, 24)
+
+
+def test_dec43_partial_delivery_commission_only_on_kept_and_refused_back_in_stock(
+    admin_client, shipped, watch, bag
+):
+    order = shipped([(watch, 2), (bag, 1)])
+    assert (_stock(watch), _stock(bag)) == (8, 9)
+
+    body = _deliver(admin_client, order, [(watch, 2), (bag, 0)], amount=30_000).json()
+
+    assert body["is_partially_delivered"] is True
+    assert (_stock(watch), _stock(bag)) == (8, 10)  # le sac refusé revient
+    admin_client.post(f"{ORDERS}/{order.public_id}/cash-remittance")
+    assert Commission.objects.get(order=order).amount_xof == 6_000  # pas de commission sur le sac
+
+
+def test_every_product_needs_a_kept_quantity(admin_client, shipped, watch, bag):
+    order = shipped([(watch, 1), (bag, 1)])
+
+    response = _deliver(admin_client, order, [(watch, 1)], amount=15_000)
+
+    assert response.json()["error"]["code"] == "kept_items_required"
+
+
+# --- Hors de Dakar : paiement mobile
+
+
+def test_dec51_outside_dakar_the_payment_includes_the_full_transport(
+    admin_client, shipped, watch, bag, thies
+):
+    order = shipped([(watch, 1), (bag, 1)], city=thies)
+    _deliver(admin_client, order, [(watch, 1), (bag, 0)])
+
+    wrong = admin_client.post(
+        f"{ORDERS}/{order.public_id}/mobile-payment",
+        {"wallet": "wave", "provider_reference": "WV-1", "amount_xof": 15_000},
+        format="json",
+    )
+    assert wrong.json()["error"]["details"]["expected_xof"] == 17_500
+
+    body = admin_client.post(
+        f"{ORDERS}/{order.public_id}/mobile-payment",
+        {"wallet": "wave", "provider_reference": "WV-1", "amount_xof": 17_500},
+        format="json",
+    ).json()
+    assert body["status"] == "paid"
+    assert Commission.objects.get(order=order).amount_xof == 3_000
+
+
+# --- Refus total (DEC-84, DEC-85)
+
+
+def _refuse(client, order):
+    return client.post(
+        f"{ORDERS}/{order.public_id}/delivery", {"outcome": "refused"}, format="json"
+    )
+
+
+def _age_seller(seller, days):
+    SellerProfile.objects.filter(pk=seller.pk).update(
+        created_at=timezone.now() - timedelta(days=days)
+    )
+    seller.refresh_from_db()
+
+
+def test_dec85_refusal_after_3_months_is_charged_and_carried_over(
+    admin_client, shipped, watch, seller, thies, seller_client
+):
+    _age_seller(seller, 120)
+    refused = shipped([(watch, 1)], city=thies)
+    assert _refuse(admin_client, refused).json()["status"] == "delivery_failed"
+    charge = SellerCharge.objects.get()
+    assert charge.amount_xof == 5_000  # 2 × 2 500 XOF
+
+    # Prochaine commande payée : commission de 3 000 XOF entièrement retenue.
+    order = shipped([(watch, 1)], city=thies)
+    _deliver(admin_client, order, [(watch, 1)])
+    admin_client.post(
+        f"{ORDERS}/{order.public_id}/mobile-payment",
+        {"wallet": "wave", "provider_reference": "WV-2", "amount_xof": 17_500},
+        format="json",
+    )
+    commission = Commission.objects.get(order=order)
+    assert (commission.deducted_xof, commission.net_xof, commission.status) == (3_000, 0, "paid")
+
+    summary = seller_client(seller).get("/api/v1/seller/commissions/summary").json()
+    assert summary["outstanding_charges_xof"] == 2_000  # le reste est reporté et affiché
+
+
+def test_dec84_no_charge_during_the_first_3_months(admin_client, shipped, watch, seller, thies):
+    _age_seller(seller, 30)
+
+    _refuse(admin_client, shipped([(watch, 1)], city=thies))
+
+    assert not SellerCharge.objects.exists()
+
+
+def test_dec85_no_charge_in_dakar(admin_client, shipped, watch, seller):
+    _age_seller(seller, 120)
+
+    _refuse(admin_client, shipped([(watch, 1)]))
+
+    assert not SellerCharge.objects.exists()
+
+
+def test_dec69_failed_then_returned_releases_the_stock(admin_client, shipped, watch):
+    order = shipped([(watch, 2)])
+    _refuse(admin_client, order)
+    assert _stock(watch) == 8
+
+    admin_client.post(
+        f"{ORDERS}/{order.public_id}/transitions", {"to_status": "returned"}, format="json"
+    )
+
+    assert _stock(watch) == 10
+
+
+# --- Versements (DEC-62, DEC-80)
+
+
+@pytest.fixture
+def due_commissions(admin_client, shipped, watch):
+    def _make(n):
+        result = []
+        for _ in range(n):
+            order = shipped([(watch, 1)])
+            _deliver(admin_client, order, [(watch, 1)], amount=15_000)
+            admin_client.post(f"{ORDERS}/{order.public_id}/cash-remittance")
+            result.append(Commission.objects.get(order=order))
+        return result
+
+    return _make
+
+
+def test_dec62_one_payout_for_a_batch(admin_client, due_commissions):
+    commissions = due_commissions(3)
+
+    body = admin_client.post(
+        "/api/v1/admin/payouts", {"commission_ids": [c.id for c in commissions]}, format="json"
+    ).json()
+
+    assert body["amount_xof"] == 9_000
+    assert Commission.objects.filter(status="approved").count() == 3
+
+
+def test_dec80_commissions_of_a_suspended_seller_are_frozen(
+    admin_client, due_commissions, seller, admin_user
+):
+    commission = due_commissions(1)[0]
+    seller.status, seller.reviewed_by, seller.reviewed_at = "suspended", admin_user, timezone.now()
+    seller.save()
+
+    response = admin_client.post(
+        "/api/v1/admin/payouts", {"commission_ids": [commission.id]}, format="json"
+    )
+
+    assert response.json()["error"]["code"] == "seller_suspended"
+    assert not Payout.objects.exists()
+
+
+def test_a_failed_payout_puts_the_commissions_back(admin_client, due_commissions):
+    commission = due_commissions(1)[0]
+    payout = admin_client.post(
+        "/api/v1/admin/payouts", {"commission_ids": [commission.id]}, format="json"
+    ).json()
+
+    admin_client.post(f"/api/v1/admin/payouts/{payout['id']}/failed")
+
+    commission.refresh_from_db()
+    assert (commission.status, commission.payout_id) == ("due", None)
+
+
+def test_a_commission_cannot_be_paid_twice(admin_client, due_commissions):
+    commission = due_commissions(1)[0]
+    admin_client.post("/api/v1/admin/payouts", {"commission_ids": [commission.id]}, format="json")
+
+    again = admin_client.post(
+        "/api/v1/admin/payouts", {"commission_ids": [commission.id]}, format="json"
+    )
+
+    assert again.json()["error"]["code"] == "not_due"
+    assert Payout.objects.count() == 1
+
+
+def test_the_seller_sees_only_its_commissions(due_commissions, seller, seller_client, make_seller):
+    due_commissions(2)
+
+    mine = seller_client(seller).get("/api/v1/seller/commissions").json()
+    other = seller_client(make_seller()).get("/api/v1/seller/commissions").json()
+
+    assert (mine["count"], other["count"]) == (2, 0)
+
+
+def test_a_seller_cannot_trigger_payouts(due_commissions, seller, seller_client):
+    commission = due_commissions(1)[0]
+
+    response = seller_client(seller).post(
+        "/api/v1/admin/payouts", {"commission_ids": [commission.id]}, format="json"
+    )
+
+    assert response.status_code == 403
