@@ -1,0 +1,56 @@
+# visend-backend
+
+API REST de VISEND, construite avec Python 3.13, Django 5.2 LTS, Django REST Framework et PostgreSQL 18.
+
+> **État :** socle technique uniquement (version 0.1.0). **Aucune fonctionnalité métier** n'est développée : elles attendent la validation du périmètre (Phase 1) et des maquettes (Phase 2). Voir la documentation centrale dans `../docs/`.
+
+## Rôle du dépôt
+
+Ce dépôt porte le modèle de données, les règles métier, l'API `/api/v1/`, le contrat OpenAPI (`openapi.yaml`), les intégrations avec les prestataires et les migrations. Les responsabilités détaillées sont dans `../docs/architecture/backend-architecture.md`.
+
+## Prérequis
+
+Docker et Docker Compose (v2). **Aucune installation Python locale n'est nécessaire** : tout tourne dans des conteneurs.
+
+## Commandes
+
+Toutes ces commandes ont été vérifiées le 16/11/2026.
+
+| Commande | Effet |
+|---|---|
+| `make test` | Tests pytest sur un PostgreSQL réel (conteneur jetable) |
+| `make coverage` | Tests + couverture, avec un seuil de 80 % |
+| `make lint` / `make format` | ruff : lint et formatage |
+| `make makemigrations` / `make check-migrations` | Génère les migrations, ou vérifie qu'aucune ne manque |
+| `make check-deploy` | `manage.py check --deploy` sur les réglages de production |
+| `make schema` | Régénère et valide `openapi.yaml` |
+| `make verify` | lint + migrations + tests + check-deploy |
+| `make build` | Image de production `visend-backend:local` |
+| `make down` | Nettoie l'environnement de test |
+
+Pour lancer toute la plateforme (proxy, frontend, base de données), utilisez `../visend-infrastructure`.
+
+## Structure
+
+```text
+config/settings/   base · local · test · production
+apps/core/         santé (/healthz), format d'erreur, identifiant de requête, pagination, logs JSON
+apps/accounts/     modèle utilisateur personnalisé (sans champ métier pour l'instant)
+tests/             tests transverses (sécurité des réglages)
+```
+
+## Variables d'environnement
+
+Voir `.env.example`. Ce fichier ne contient que des valeurs fictives. **Ne jamais committer de `.env`.**
+
+## Endpoints disponibles
+
+| Endpoint | Description |
+|---|---|
+| `GET /healthz` | Santé du processus et de la base (200 ou 503) |
+| `GET /api/schema/`, `GET /api/docs/` | Schéma OpenAPI et Swagger UI. **Uniquement** si `API_DOCS_ENABLED=true` (local et staging) |
+| `/<DJANGO_ADMIN_URL>` | Admin Django, réservé aux superutilisateurs |
+
+## Contribuer
+
+Suivez `../docs/operations/git-workflow.md` (branches, commits conventionnels) et `../docs/testing/quality-gates.md`. Lisez aussi le `CLAUDE.md` de ce dépôt.

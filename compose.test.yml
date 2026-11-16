@@ -1,0 +1,35 @@
+# Environnement de test autonome du backend (PostgreSQL réel). Utilisé par le Makefile.
+# Les identifiants ci-dessous sont des valeurs de test jetables, pas des secrets.
+name: visend-backend-test
+
+services:
+  db:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_DB: visend_test
+      POSTGRES_USER: visend
+      POSTGRES_PASSWORD: visend-test-only
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U visend -d visend_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  tests:
+    build:
+      context: .
+      target: dev
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.test
+      DJANGO_SECRET_KEY: test-only-not-a-secret
+      DJANGO_ALLOWED_HOSTS: testserver,localhost
+      DATABASE_URL: postgres://visend:visend-test-only@db:5432/visend_test
+      HOME: /tmp
+    volumes:
+      - .:/app
+    depends_on:
+      db:
+        condition: service_healthy

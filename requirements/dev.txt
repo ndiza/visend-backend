@@ -1,0 +1,12 @@
+# Dépendances de développement et de test — versions épinglées (16/11/2026).
+-r base.txt
+coverage==7.17.3
+factory_boy==3.3.3
+Faker==40.54.0
+iniconfig==2.3.1
+packaging==26.3
+pluggy==1.7.0
+Pygments==2.21.0
+pytest==9.2.0
+pytest-django==4.14.0
+ruff==0.17.5
