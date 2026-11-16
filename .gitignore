@@ -18,5 +18,6 @@ htmlcov/
 # Fichiers générés et données locales
 staticfiles/
 media/
+private_media/
 *.sqlite3
 *.dump

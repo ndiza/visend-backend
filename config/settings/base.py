@@ -41,6 +41,14 @@ INSTALLED_APPS = [
     "drf_spectacular",
     "apps.core",
     "apps.accounts",
+    "apps.audit",
+    "apps.subscriptions",
+    "apps.catalog",
+    "apps.inventory",
+    "apps.logistics",
+    "apps.orders",
+    "apps.commissions",
+    "apps.integrations",
 ]
 
 MIDDLEWARE = [
@@ -75,8 +83,7 @@ TEMPLATES = [
 DATABASES = {"default": dj_database_url.parse(env("DATABASE_URL"), conn_max_age=60)}
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Modèle utilisateur personnalisé : à définir dès le départ (impossible à changer plus tard
-# sans migration lourde). Le rôle (vendeur / admin) sera ajouté en Phase 4.
+# Modèle utilisateur personnalisé, avec un rôle (vendeur par défaut, admin attribué à la main).
 AUTH_USER_MODEL = "accounts.User"
 
 # Hachage Argon2 en priorité (docs/security/security-architecture.md §2).
@@ -103,6 +110,8 @@ STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = Path(env("DJANGO_MEDIA_ROOT", str(BASE_DIR / "media")))
+# Pièces d'identité des vendeurs (DEC-75) : hors de MEDIA_ROOT, jamais servies par Nginx.
+PRIVATE_MEDIA_ROOT = Path(env("DJANGO_PRIVATE_MEDIA_ROOT", str(BASE_DIR / "private_media")))
 
 # Session par cookie, même origine (ADR-0006).
 SESSION_COOKIE_HTTPONLY = True

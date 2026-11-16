@@ -1,0 +1,112 @@
+from django.db import models
+from django.db.models import Q
+
+from apps.accounts.models import SellerProfile
+from apps.core.models import TimeStampedModel
+
+
+class SubscriptionPlan(models.Model):
+    """Niveau d'abonnement (DEC-14, DEC-18).
+
+    Le prix du niveau sert aussi de seuil de visibilité du catalogue : un vendeur voit les
+    produits dont la commission est inférieure ou égale au prix de son niveau (DEC-21).
+    """
+
+    level = models.PositiveSmallIntegerField(primary_key=True)
+    label = models.CharField(max_length=64)
+    price_xof = models.PositiveBigIntegerField()
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["level"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(level__gte=1, level__lte=4), name="plan_level_1_to_4"
+            ),
+            models.CheckConstraint(condition=Q(price_xof__gt=0), name="plan_price_positive"),
+        ]
+
+    def __str__(self):
+        return f"{self.label} ({self.price_xof} XOF)"
+
+
+class Subscription(TimeStampedModel):
+    """Période d'abonnement mensuel d'un vendeur.
+
+    Fin d'abonnement (DEC-70, DEC-73) : 3 jours de grâce, puis commandes bloquées et catalogue
+    du dernier niveau payé. Ces règles sont appliquées par les sélecteurs et les services.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "En attente de paiement"
+        ACTIVE = "active", "Active"
+        EXPIRED = "expired", "Expirée"
+        CANCELLED = "cancelled", "Annulée"
+
+    seller = models.ForeignKey(
+        SellerProfile, on_delete=models.PROTECT, related_name="subscriptions"
+    )
+    plan = models.ForeignKey(SubscriptionPlan, on_delete=models.PROTECT, related_name="+")
+    # Prix figé au moment de la souscription : un changement de grille ne réécrit pas le passé.
+    price_xof = models.PositiveBigIntegerField()
+    starts_at = models.DateTimeField(null=True, blank=True)
+    ends_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=["pending", "active", "expired", "cancelled"]),
+                name="subscription_status_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(price_xof__gt=0), name="subscription_price_positive"
+            ),
+            models.CheckConstraint(
+                condition=Q(starts_at__isnull=True)
+                | Q(ends_at__isnull=True)
+                | Q(ends_at__gt=models.F("starts_at")),
+                name="subscription_period_ordered",
+            ),
+            # Un seul abonnement actif par vendeur.
+            models.UniqueConstraint(
+                fields=["seller"],
+                condition=Q(status="active"),
+                name="subscription_one_active_per_seller",
+            ),
+        ]
+        indexes = [models.Index(fields=["status", "ends_at"], name="subscription_expiry_idx")]
+
+
+class SubscriptionPayment(TimeStampedModel):
+    """Paiement d'une période d'abonnement via Bictorys (DEC-16), renouvelé à la main (DEC-71)."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "En attente"
+        SUCCEEDED = "succeeded", "Réussi"
+        FAILED = "failed", "Échoué"
+
+    subscription = models.ForeignKey(
+        Subscription, on_delete=models.PROTECT, related_name="payments"
+    )
+    provider = models.CharField(max_length=32)
+    provider_reference = models.CharField(max_length=128)
+    amount_xof = models.PositiveBigIntegerField()
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    paid_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=["pending", "succeeded", "failed"]),
+                name="subscription_payment_status_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(amount_xof__gt=0), name="subscription_payment_positive"
+            ),
+            # Un webhook rejoué n'active pas deux périodes.
+            models.UniqueConstraint(
+                fields=["provider", "provider_reference"],
+                name="subscription_payment_unique_ref",
+            ),
+        ]

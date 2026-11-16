@@ -1,13 +1,107 @@
+import uuid
+
+from django.conf import settings
 from django.contrib.auth.models import AbstractUser
+from django.db import models
+from django.db.models import Q
+
+from apps.core.models import PublicIdModel, TimeStampedModel
+from apps.core.storage import PrivateMediaStorage
 
 
 class User(AbstractUser):
     """Utilisateur VISEND.
 
-    Prérequis technique : Django recommande un modèle personnalisé dès la première migration.
-    Aucun champ métier n'est ajouté ici avant validation (rôle, profil vendeur : Phase 4,
-    voir docs/database/database-design.md et PD-21).
+    Aucun droit admin par défaut : une inscription publique crée toujours un e-commerçant
+    (CLAUDE.md, règles critiques). Le rôle admin ne s'attribue que manuellement.
     """
+
+    class Role(models.TextChoices):
+        SELLER = "seller", "E-commerçant"
+        ADMIN = "admin", "Administrateur"
+
+    public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    role = models.CharField(max_length=16, choices=Role.choices, default=Role.SELLER)
 
     class Meta:
         db_table = "accounts_user"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(role__in=["seller", "admin"]), name="user_role_valid"
+            ),
+        ]
+
+
+def _private_storage():
+    """Stockage des pièces d'identité : hors de MEDIA_ROOT, jamais servi par une URL publique."""
+    return PrivateMediaStorage()
+
+
+def _id_document_path(instance, filename):
+    """Nom de fichier aléatoire : on ne garde ni le nom d'origine ni l'identité du vendeur."""
+    extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else "bin"
+    return f"id-documents/{uuid.uuid4().hex}.{extension}"
+
+
+class SellerProfile(PublicIdModel, TimeStampedModel):
+    """Profil d'un e-commerçant (DEC-74, DEC-75)."""
+
+    class LegalStatus(models.TextChoices):
+        INDIVIDUAL = "individual", "Particulier"
+        COMPANY = "company", "Entreprise"
+
+    class PayoutWallet(models.TextChoices):
+        WAVE = "wave", "Wave"
+        ORANGE_MONEY = "orange_money", "Orange Money"
+
+    class Status(models.TextChoices):
+        PENDING_REVIEW = "pending_review", "En attente de validation"
+        APPROVED = "approved", "Validé"
+        REJECTED = "rejected", "Refusé"
+        SUSPENDED = "suspended", "Suspendu"
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="seller_profile"
+    )
+    full_name = models.CharField(max_length=150)
+    legal_status = models.CharField(max_length=16, choices=LegalStatus.choices)
+    phone = models.CharField(max_length=20, unique=True)
+    phone_verified_at = models.DateTimeField(null=True, blank=True)
+    # DEC-75 : accessible uniquement à l'admin, chaque consultation est journalisée (audit).
+    id_document = models.FileField(
+        storage=_private_storage, upload_to=_id_document_path, blank=True
+    )
+    # DEC-75 : le compte de versement doit être au nom du vendeur ; l'admin le vérifie.
+    payout_wallet = models.CharField(max_length=16, choices=PayoutWallet.choices, blank=True)
+    payout_phone = models.CharField(max_length=20, blank=True)
+    payout_account_name = models.CharField(max_length=150, blank=True)
+    # DEC-74 : exigé au-delà d'un seuil encore à décider (PD-44).
+    ninea = models.CharField(max_length=32, blank=True)
+    # PD-22 : données de marque pour les étiquettes, encore à décider.
+    brand_name = models.CharField(max_length=150, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING_REVIEW)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="reviewed_seller_profiles",
+    )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=["pending_review", "approved", "rejected", "suspended"]),
+                name="seller_profile_status_valid",
+            ),
+            # DEC-75 : un compte validé a forcément été revu par un admin, à une date connue.
+            models.CheckConstraint(
+                condition=~Q(status="approved")
+                | Q(reviewed_at__isnull=False, reviewed_by__isnull=False),
+                name="seller_profile_approved_is_reviewed",
+            ),
+        ]
+
+    def __str__(self):
+        return self.full_name

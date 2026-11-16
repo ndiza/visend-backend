@@ -1,0 +1,153 @@
+from django.conf import settings
+from django.db import models
+from django.db.models import F, Q
+
+from apps.accounts.models import SellerProfile
+from apps.catalog.models import Product
+from apps.core.models import AppendOnlyModel, PublicIdModel, TimeStampedModel
+from apps.logistics.models import DeliveryCity
+
+
+class Order(PublicIdModel, TimeStampedModel):
+    """Commande d'un vendeur pour son client final (DEC-25, DEC-41, DEC-64 à DEC-68).
+
+    Les informations du client final sont copiées dans la commande (instantané) : il n'existe
+    pas de fichier client partagé entre vendeurs (database-design §5).
+    """
+
+    class Status(models.TextChoices):
+        # Étapes vues par le vendeur (DEC-64). Le libellé de « delivered » dépend de la zone :
+        # « en attente de remise » dans Dakar, « en attente de paiement » hors de Dakar.
+        NEW = "new", "Nouvelle"
+        CONFIRMED = "confirmed", "Confirmée"
+        PREPARING = "preparing", "En préparation"
+        SHIPPING = "shipping", "En livraison"
+        DELIVERED = "delivered", "Livrée"
+        PAID = "paid", "Payée"
+        COMMISSION_PAID = "commission_paid", "Commission versée"
+        CANCELLED = "cancelled", "Annulée"
+        DELIVERY_FAILED = "delivery_failed", "Échec de livraison"
+        RETURNED = "returned", "Retournée"
+
+    class CarrierKind(models.TextChoices):
+        VISEND_COURIER = "visend_courier", "Livreur VISEND"
+        EXTERNAL_CARRIER = "external_carrier", "Transporteur extérieur"
+
+    seller = models.ForeignKey(SellerProfile, on_delete=models.PROTECT, related_name="orders")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.NEW)
+    # Niveau du vendeur au moment de la commande (contrôle de visibilité, DEC-21, DEC-23).
+    plan_level_at_creation = models.PositiveSmallIntegerField()
+
+    # Client final (DEC-67).
+    customer_name = models.CharField(max_length=150)
+    customer_phone = models.CharField(max_length=20)
+    customer_phone_2 = models.CharField(max_length=20, blank=True)
+    customer_address = models.CharField(max_length=255)
+    customer_landmark = models.CharField(max_length=255)
+    customer_comment = models.TextField(blank=True)
+    preferred_delivery_slot = models.CharField(max_length=100, blank=True)
+
+    # Livraison (DEC-50, DEC-52, DEC-54). Ville et frais figés à la création.
+    delivery_city = models.ForeignKey(DeliveryCity, on_delete=models.PROTECT, related_name="+")
+    is_dakar = models.BooleanField()
+    transport_fee_xof = models.PositiveBigIntegerField(default=0)
+    carrier_kind = models.CharField(max_length=20, choices=CarrierKind.choices, blank=True)
+    # Transporteur extérieur : liste encore à décider (PD-42).
+    carrier_name = models.CharField(max_length=150, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(
+                    status__in=[
+                        "new",
+                        "confirmed",
+                        "preparing",
+                        "shipping",
+                        "delivered",
+                        "paid",
+                        "commission_paid",
+                        "cancelled",
+                        "delivery_failed",
+                        "returned",
+                    ]
+                ),
+                name="order_status_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(plan_level_at_creation__gte=1, plan_level_at_creation__lte=4),
+                name="order_plan_level_1_to_4",
+            ),
+            # DEC-50 : dans Dakar, la livraison est gratuite pour le client.
+            models.CheckConstraint(
+                condition=Q(is_dakar=False) | Q(transport_fee_xof=0),
+                name="order_dakar_delivery_free",
+            ),
+            models.CheckConstraint(
+                condition=Q(carrier_kind__in=["", "visend_courier", "external_carrier"]),
+                name="order_carrier_kind_valid",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["seller", "-created_at"], name="order_seller_recent_idx"),
+            models.Index(fields=["status", "created_at"], name="order_status_queue_idx"),
+        ]
+
+    @property
+    def is_partially_delivered(self) -> bool:
+        """Mention « 1 produit sur 2 livré » : une mention, pas une étape (DEC-64)."""
+        items = list(self.items.all())
+        recorded = [item for item in items if item.quantity_kept is not None]
+        return bool(recorded) and any(item.quantity_kept < item.quantity for item in recorded)
+
+
+class OrderItem(models.Model):
+    """Ligne de commande. Prix et commission figés à la création (BR-ORD-09).
+
+    quantity_kept est renseigné à la remise : le client ne paie que ce qu'il garde, et la
+    commission se calcule par exemplaire gardé (DEC-43, DEC-45, DEC-57).
+    """
+
+    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="items")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="+")
+    quantity = models.PositiveIntegerField()
+    unit_price_xof = models.PositiveBigIntegerField()
+    unit_commission_xof = models.PositiveBigIntegerField()
+    quantity_kept = models.PositiveIntegerField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(quantity__gt=0), name="order_item_quantity_positive"
+            ),
+            models.CheckConstraint(
+                condition=Q(unit_price_xof__gt=0, unit_commission_xof__gt=0),
+                name="order_item_amounts_positive",
+            ),
+            models.CheckConstraint(
+                condition=Q(quantity_kept__isnull=True) | Q(quantity_kept__lte=F("quantity")),
+                name="order_item_kept_not_above_ordered",
+            ),
+            models.UniqueConstraint(
+                fields=["order", "product"], name="order_item_one_line_per_product"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.quantity} × {self.product_id}"
+
+    @property
+    def commission_due_xof(self) -> int:
+        """Commission par exemplaire gardé (DEC-45). Zéro tant que la remise n'est pas saisie."""
+        return self.unit_commission_xof * (self.quantity_kept or 0)
+
+
+class OrderStatusEvent(AppendOnlyModel):
+    """Historique des changements d'étape, en ajout seul (DEC-64)."""
+
+    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="status_events")
+    from_status = models.CharField(max_length=16, blank=True)
+    to_status = models.CharField(max_length=16)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+"
+    )

@@ -2,7 +2,7 @@
 
 API REST de VISEND, construite avec Python 3.13, Django 5.2 LTS, Django REST Framework et PostgreSQL 18.
 
-> **État :** socle technique uniquement (version 0.1.0). **Aucune fonctionnalité métier** n'est développée : elles attendent la validation du périmètre (Phase 1) et des maquettes (Phase 2). Voir la documentation centrale dans `../docs/`.
+> **État :** socle technique et **modèle de données v1** (étape A1). Aucune API métier n'est encore exposée. Voir la documentation centrale dans `../docs/`.
 
 ## Rôle du dépôt
 
@@ -35,7 +35,15 @@ Pour lancer toute la plateforme (proxy, frontend, base de données), utilisez `.
 ```text
 config/settings/   base · local · test · production
 apps/core/         santé (/healthz), format d'erreur, identifiant de requête, pagination, logs JSON
-apps/accounts/     modèle utilisateur personnalisé (sans champ métier pour l'instant)
+apps/accounts/     utilisateur (rôle), profil vendeur et vérification
+apps/subscriptions/ niveaux, abonnements, paiements
+apps/catalog/      produits et médias
+apps/inventory/    mouvements de stock
+apps/logistics/    villes, livraisons, espèces, paiements mobiles
+apps/orders/       commandes, lignes, historique des étapes
+apps/commissions/  commissions et versements
+apps/integrations/ webhooks des prestataires
+apps/audit/        journal d'audit
 tests/             tests transverses (sécurité des réglages)
 ```
 
