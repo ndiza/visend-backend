@@ -2,7 +2,7 @@
 
 API REST de VISEND, construite avec Python 3.13, Django 5.2 LTS, Django REST Framework et PostgreSQL 18.
 
-> **État :** modèle de données v1 (étape A1) et **catalogue vendeur filtré par niveau** (étape A2), **commandes vendeur** (étape A3). Pas encore d'inscription ni de connexion par l'API. Voir la documentation centrale dans `../docs/`.
+> **État :** modèle de données v1 (étape A1) et **catalogue vendeur filtré par niveau** (étape A2), **commandes vendeur** (étape A3) et **authentification** (inscription, code SMS, connexion, pièces justificatives). Voir la documentation centrale dans `../docs/`.
 
 ## Rôle du dépôt
 
@@ -58,6 +58,11 @@ Voir `.env.example`. Ce fichier ne contient que des valeurs fictives. **Ne jamai
 | `GET /healthz` | Santé du processus et de la base (200 ou 503) |
 | `GET /api/schema/`, `GET /api/docs/` | Schéma OpenAPI et Swagger UI. **Uniquement** si `API_DOCS_ENABLED=true` (local et staging) |
 | `/<DJANGO_ADMIN_URL>` | Admin Django, réservé aux superutilisateurs |
+| `GET /api/v1/auth/csrf` | Pose le cookie CSRF (à appeler avant tout `POST`) |
+| `POST /api/v1/auth/signup` | Inscription : crée toujours un **vendeur** (jamais un admin), connecte et envoie le code SMS |
+| `POST /api/v1/auth/login` · `POST /api/v1/auth/logout` · `GET /api/v1/auth/me` | Session (identifiant = téléphone pour un vendeur). Message d'erreur neutre, tentatives limitées |
+| `POST /api/v1/auth/phone/verify` · `POST /api/v1/auth/phone/resend` | Code SMS : 6 chiffres, validité, essais et renvoi limités |
+| `PUT /api/v1/seller/profile/verification` | CNI (stockage privé, contenu vérifié) et compte Wave / Orange Money ; le compte attend la validation de l'admin |
 | `GET /api/v1/seller/access` | Niveau visible, état de l'abonnement (actif, grâce, expiré), commande possible ou non et pourquoi (DEC-70, DEC-73, DEC-75) |
 | `GET /api/v1/seller/products` | Catalogue filtré par niveau (DEC-21, DEC-23). Paramètres `search`, `available=true`, pagination |
 | `GET /api/v1/seller/products/{id}` | Détail d'un produit visible ; 404 sinon |

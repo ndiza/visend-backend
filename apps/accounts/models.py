@@ -105,3 +105,26 @@ class SellerProfile(PublicIdModel, TimeStampedModel):
 
     def __str__(self):
         return self.full_name
+
+
+class PhoneVerification(models.Model):
+    """Code SMS de confirmation du téléphone (DEC-75).
+
+    Le code n'est jamais stocké en clair : seule son empreinte (HMAC) est conservée.
+    Durée de validité, nombre d'essais et délai de renvoi : réglages PHONE_CODE_* (PD-45).
+    """
+
+    seller = models.ForeignKey(
+        SellerProfile, on_delete=models.CASCADE, related_name="phone_verifications"
+    )
+    code_hash = models.CharField(max_length=128)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    consumed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["seller", "-created_at"], name="phone_verif_recent_idx")]
+
+    def __str__(self):
+        return f"Vérification {self.seller_id} ({self.created_at:%Y-%m-%d %H:%M})"

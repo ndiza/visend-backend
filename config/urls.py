@@ -3,6 +3,7 @@ from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
+from apps.accounts.api.urls import urlpatterns as account_urls
 from apps.catalog.api.urls import urlpatterns as catalog_urls
 from apps.core.views import healthz
 from apps.logistics.api.views import SellerDeliveryCityListView
@@ -17,6 +18,7 @@ api_v1: list = [
         SellerDeliveryCityListView.as_view(),
         name="seller-delivery-cities",
     ),
+    *account_urls,
     *catalog_urls,
     *order_urls,
 ]

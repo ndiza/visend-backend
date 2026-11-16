@@ -132,7 +132,8 @@ REST_FRAMEWORK = {
         "rest_framework.throttling.AnonRateThrottle",
         "rest_framework.throttling.UserRateThrottle",
     ],
-    "DEFAULT_THROTTLE_RATES": {"anon": "60/min", "user": "600/min"},
+    # « auth » : inscription, connexion, code SMS (protection contre la force brute).
+    "DEFAULT_THROTTLE_RATES": {"anon": "60/min", "user": "600/min", "auth": "10/min"},
 }
 
 SPECTACULAR_SETTINGS = {
@@ -143,6 +144,13 @@ SPECTACULAR_SETTINGS = {
 
 # Documentation interactive de l'API : activée uniquement en local et en staging.
 API_DOCS_ENABLED = os.environ.get("API_DOCS_ENABLED", "false").lower() == "true"
+# Envoi des SMS (DEC-75, prestataire à choisir : PD-45). « console » écrit le code dans les logs :
+# réservé au développement local et aux tests. « disabled » refuse tout envoi.
+SMS_BACKEND = os.environ.get("SMS_BACKEND", "console")
+# Code SMS : PROPOSITION — NON VALIDÉE (valeurs à confirmer avec le prestataire, PD-45).
+PHONE_CODE_TTL_SECONDS = 10 * 60
+PHONE_CODE_MAX_ATTEMPTS = 5
+PHONE_CODE_RESEND_SECONDS = 60
 # URL de l'admin Django (réservée aux superutilisateurs, voir backend-architecture §10).
 DJANGO_ADMIN_URL = env("DJANGO_ADMIN_URL", "django-admin/")
 

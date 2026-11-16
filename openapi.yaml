@@ -3,6 +3,133 @@ info:
   title: VISEND API
   version: 0.1.0
 paths:
+  /api/v1/auth/csrf:
+    get:
+      operationId: v1_auth_csrf_retrieve
+      description: Pose le cookie CSRF que le frontend renvoie en en-tête (ADR-0006).
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '204':
+          description: No response body
+  /api/v1/auth/login:
+    post:
+      operationId: v1_auth_login_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Login'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Login'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Login'
+        required: true
+      security:
+      - cookieAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+          description: ''
+  /api/v1/auth/logout:
+    post:
+      operationId: v1_auth_logout_create
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/auth/me:
+    get:
+      operationId: v1_auth_me_retrieve
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+          description: ''
+  /api/v1/auth/phone/resend:
+    post:
+      operationId: v1_auth_phone_resend_create
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/auth/phone/verify:
+    post:
+      operationId: v1_auth_phone_verify_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneVerify'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PhoneVerify'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PhoneVerify'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+          description: ''
+  /api/v1/auth/signup:
+    post:
+      operationId: v1_auth_signup_create
+      description: 'Inscription publique : crée TOUJOURS un e-commerçant (jamais d''admin)
+        et envoie le code.'
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Signup'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Signup'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Signup'
+        required: true
+      security:
+      - cookieAuth: []
+      - {}
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+          description: ''
   /api/v1/seller/access:
     get:
       operationId: v1_seller_access_retrieve
@@ -265,6 +392,31 @@ paths:
                 type: string
                 format: binary
           description: ''
+  /api/v1/seller/profile/verification:
+    put:
+      operationId: v1_seller_profile_verification_update
+      description: Dépôt de la CNI (stockage privé) et du compte de versement au nom
+        du vendeur (DEC-75).
+      tags:
+      - v1
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VerificationDocuments'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/VerificationDocuments'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+          description: ''
 components:
   schemas:
     CustomerInput:
@@ -327,6 +479,45 @@ components:
       description: |-
         * `image` - Image
         * `video` - Vidéo
+    LegalStatusEnum:
+      enum:
+      - individual
+      - company
+      type: string
+      description: |-
+        * `individual` - Particulier
+        * `company` - Entreprise
+    Login:
+      type: object
+      properties:
+        identifier:
+          type: string
+          description: Téléphone (vendeur) ou identifiant
+          maxLength: 150
+        password:
+          type: string
+          writeOnly: true
+          maxLength: 128
+      required:
+      - identifier
+      - password
+    Me:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+        username:
+          type: string
+        seller:
+          type: object
+          additionalProperties: {}
+      required:
+      - id
+      - role
+      - username
     OrderCreate:
       type: object
       properties:
@@ -436,6 +627,30 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SellerProduct'
+    PayoutWalletEnum:
+      enum:
+      - wave
+      - orange_money
+      type: string
+      description: |-
+        * `wave` - Wave
+        * `orange_money` - Orange Money
+    PhoneVerify:
+      type: object
+      properties:
+        code:
+          type: string
+          maxLength: 10
+      required:
+      - code
+    RoleEnum:
+      enum:
+      - seller
+      - admin
+      type: string
+      description: |-
+        * `seller` - seller
+        * `admin` - admin
     SellerAccess:
       type: object
       properties:
@@ -637,6 +852,26 @@ components:
       - media
       - name
       - price_xof
+    Signup:
+      type: object
+      properties:
+        full_name:
+          type: string
+          maxLength: 150
+        phone:
+          type: string
+          maxLength: 30
+        legal_status:
+          $ref: '#/components/schemas/LegalStatusEnum'
+        password:
+          type: string
+          writeOnly: true
+          maxLength: 128
+      required:
+      - full_name
+      - legal_status
+      - password
+      - phone
     StatusEnum:
       enum:
       - new
@@ -673,6 +908,25 @@ components:
         * `active` - active
         * `grace` - grace
         * `expired` - expired
+    VerificationDocuments:
+      type: object
+      properties:
+        id_document:
+          type: string
+          format: uri
+        payout_wallet:
+          $ref: '#/components/schemas/PayoutWalletEnum'
+        payout_phone:
+          type: string
+          maxLength: 30
+        payout_account_name:
+          type: string
+          maxLength: 150
+      required:
+      - id_document
+      - payout_account_name
+      - payout_phone
+      - payout_wallet
   securitySchemes:
     cookieAuth:
       type: apiKey

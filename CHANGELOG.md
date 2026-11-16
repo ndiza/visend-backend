@@ -34,6 +34,14 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnement
   - Annulation : par le vendeur tant que la commande est Nouvelle ou Confirmée, par l'admin jusqu'avant l'expédition (DEC-65).
   - API : `/seller/orders` (liste, filtre, création, détail, annulation), `/seller/delivery-cities`. Libellé « Livrée » selon la zone (DEC-48). Format d'erreur standard avec détails.
   - Tests : création, totaux, figement des prix, stock, abus n° 2, comptes bloqués, idempotence, étapes, annulation, isolation entre vendeurs, **concurrence réelle sur la dernière unité**. 282 tests, couverture de 97 %.
+- **Authentification et vérification des vendeurs** :
+  - Inscription publique (toujours un vendeur, jamais un admin), téléphone normalisé comme identifiant, session Django, protection CSRF y compris pour les visiteurs (anti « login CSRF »), tentatives limitées (`auth` : 10/min).
+  - Code SMS à 6 chiffres stocké en empreinte HMAC, validité de 10 min, 5 essais, renvoi après 60 s (valeurs PROPOSITION, PD-45).
+  - Envoi des SMS derrière une interface : `console` (local, code dans les logs), `disabled` (production tant que PD-45 n'est pas tranchée ; `console` y est refusé au démarrage).
+  - Dépôt de la CNI (JPG/PNG/WebP, 10 Mo, contenu réel vérifié) dans le stockage privé, et du compte Wave / Orange Money ; compte en attente de validation.
+  - **Défaut trouvé et corrigé par les tests** : un essai de code raté était annulé avec la transaction, le nombre d'essais n'était donc pas limité.
+  - Image Docker : dossier `/app/private_media` (droits 700).
+  - 313 tests, couverture de 97 %. Parcours complet vérifié derrière Nginx.
 - Hachage des mots de passe en Argon2. Réglages de production durcis (vérifiés par `check --deploy`).
 - Contrat OpenAPI vide `openapi.yaml`.
 - Docker (cibles `dev` et `prod`), `compose.test.yml`, Makefile, ruff, pytest, coverage.

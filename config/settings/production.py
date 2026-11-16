@@ -22,3 +22,13 @@ SILENCED_SYSTEM_CHECKS = ["security.W021"]
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 X_FRAME_OPTIONS = "DENY"
+
+# SMS (PD-45) : tant qu'aucun prestataire n'est branché, l'envoi est désactivé. Le mode
+# « console » écrirait les codes dans les logs : il est interdit ici.
+import os  # noqa: E402
+
+from django.core.exceptions import ImproperlyConfigured  # noqa: E402
+
+SMS_BACKEND = os.environ.get("SMS_BACKEND", "disabled")
+if SMS_BACKEND == "console":
+    raise ImproperlyConfigured("SMS_BACKEND=console est interdit en production.")
