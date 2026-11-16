@@ -1,6 +1,11 @@
 from django.urls import path
+from rest_framework.routers import SimpleRouter
 
 from apps.accounts.api import views
+from apps.accounts.api.admin_views import AdminSellerViewSet
+
+router = SimpleRouter(trailing_slash=False, use_regex_path=False)
+router.register("admin/sellers", AdminSellerViewSet, basename="admin-seller")
 
 urlpatterns = [
     path("auth/csrf", views.CsrfView.as_view(), name="auth-csrf"),
@@ -15,4 +20,5 @@ urlpatterns = [
         views.SellerVerificationDocumentsView.as_view(),
         name="seller-verification-documents",
     ),
+    *router.urls,
 ]

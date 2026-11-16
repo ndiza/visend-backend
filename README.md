@@ -2,7 +2,7 @@
 
 API REST de VISEND, construite avec Python 3.13, Django 5.2 LTS, Django REST Framework et PostgreSQL 18.
 
-> **État :** modèle de données v1 (étape A1) et **catalogue vendeur filtré par niveau** (étape A2), **commandes vendeur** (étape A3) et **authentification** (inscription, code SMS, connexion, pièces justificatives). Voir la documentation centrale dans `../docs/`.
+> **État :** modèle de données v1 (étape A1) et **catalogue vendeur filtré par niveau** (étape A2), **commandes vendeur** (étape A3) et **authentification** et **espace admin, première partie** (vendeurs et file des commandes). Voir la documentation centrale dans `../docs/`.
 
 ## Rôle du dépôt
 
@@ -63,6 +63,11 @@ Voir `.env.example`. Ce fichier ne contient que des valeurs fictives. **Ne jamai
 | `POST /api/v1/auth/login` · `POST /api/v1/auth/logout` · `GET /api/v1/auth/me` | Session (identifiant = téléphone pour un vendeur). Message d'erreur neutre, tentatives limitées |
 | `POST /api/v1/auth/phone/verify` · `POST /api/v1/auth/phone/resend` | Code SMS : 6 chiffres, validité, essais et renvoi limités |
 | `PUT /api/v1/seller/profile/verification` | CNI (stockage privé, contenu vérifié) et compte Wave / Orange Money ; le compte attend la validation de l'admin |
+| `GET /api/v1/admin/sellers` · `GET /api/v1/admin/sellers/{id}` | Vendeurs (filtre `status`) ; détail avec compte de versement, abonnement et **taux de refus** (DEC-85) |
+| `POST /api/v1/admin/sellers/{id}/approve` · `reject` · `suspend` · `reactivate` | Revue du compte (DEC-75, DEC-80), motif visible du vendeur, journal d'audit |
+| `GET /api/v1/admin/sellers/{id}/id-document` | CNI, admin seulement, sans cache ; **chaque consultation est journalisée** |
+| `GET /api/v1/admin/orders` · `GET /api/v1/admin/orders/{id}` | File des commandes (filtres `status`, `zone`, `seller`), les plus anciennes d'abord |
+| `POST /api/v1/admin/orders/{id}/transitions` | Confirmer, préparer, expédier (livreur ou transporteur obligatoire), annuler ; journal d'audit |
 | `GET /api/v1/seller/access` | Niveau visible, état de l'abonnement (actif, grâce, expiré), commande possible ou non et pourquoi (DEC-70, DEC-73, DEC-75) |
 | `GET /api/v1/seller/products` | Catalogue filtré par niveau (DEC-21, DEC-23). Paramètres `search`, `available=true`, pagination |
 | `GET /api/v1/seller/products/{id}` | Détail d'un produit visible ; 404 sinon |

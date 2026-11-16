@@ -140,6 +140,11 @@ SPECTACULAR_SETTINGS = {
     "TITLE": "VISEND API",
     "VERSION": "0.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    # Noms explicites des énumérations « status » pour un contrat d'API lisible (ADR-0011).
+    "ENUM_NAME_OVERRIDES": {
+        "SellerStatusEnum": "apps.accounts.models.SellerProfile.Status",
+        "OrderStatusEnum": "apps.orders.models.Order.Status",
+    },
 }
 
 # Documentation interactive de l'API : activée uniquement en local et en staging.

@@ -42,6 +42,12 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnement
   - **Défaut trouvé et corrigé par les tests** : un essai de code raté était annulé avec la transaction, le nombre d'essais n'était donc pas limité.
   - Image Docker : dossier `/app/private_media` (droits 700).
   - 313 tests, couverture de 97 %. Parcours complet vérifié derrière Nginx.
+- **Espace admin, partie A4a** :
+  - Permission `IsAdminRole` ; un vendeur sur `/admin/*` reçoit 403 (suite « escalade de privilèges »).
+  - Vendeurs : liste et détail (compte de versement, abonnement, taux de refus DEC-85), validation avec conditions (téléphone confirmé, pièces déposées), refus et suspension avec motif visible du vendeur, réactivation. CNI servie sans cache, consultation journalisée.
+  - Commandes : file avec filtres, étapes confirmer / préparer / expédier (livreur ou transporteur obligatoire, DEC-52) / annuler, en une transaction avec journal d'audit.
+  - Service `audit.record` ; champ `review_note` sur le profil vendeur.
+  - 338 tests, couverture de 97 %.
 - Hachage des mots de passe en Argon2. Réglages de production durcis (vérifiés par `check --deploy`).
 - Contrat OpenAPI vide `openapi.yaml`.
 - Docker (cibles `dev` et `prod`), `compose.test.yml`, Makefile, ruff, pytest, coverage.

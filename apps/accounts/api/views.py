@@ -59,6 +59,7 @@ def me_payload(user) -> dict:
             "phone": profile.phone,
             "legal_status": profile.legal_status,
             "status": profile.status,
+            "review_note": profile.review_note,  # motif d'un refus ou d'une suspension
             "phone_verified": profile.phone_verified_at is not None,
             "documents_submitted": bool(profile.id_document) and bool(profile.payout_phone),
             "payout_wallet": profile.payout_wallet,

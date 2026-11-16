@@ -186,3 +186,91 @@ def submit_verification_documents(
         seller.status = SellerProfile.Status.PENDING_REVIEW
         seller.save()
     return seller
+
+
+# --- Revue des comptes par l'admin (DEC-75, DEC-80) -------------------------------------------
+
+S = SellerProfile.Status
+
+
+def _review(
+    seller: SellerProfile, admin, *, allowed_from: set, to_status: str, note: str, action: str
+) -> SellerProfile:
+    from apps.audit.services import record
+
+    with transaction.atomic():
+        locked = SellerProfile.objects.select_for_update().get(pk=seller.pk)
+        if locked.status not in allowed_from:
+            raise AccountError(
+                "invalid_review",
+                "Action impossible dans l'état actuel du compte.",
+                {"status": locked.status},
+            )
+        before = {"status": locked.status}
+        locked.status = to_status
+        locked.review_note = note
+        locked.reviewed_by = admin
+        locked.reviewed_at = timezone.now()
+        locked.save()
+        record(admin, action, locked, before=before, after={"status": to_status, "note": note})
+    seller.refresh_from_db()
+    return seller
+
+
+def approve_seller(seller: SellerProfile, admin) -> SellerProfile:
+    """DEC-75 : téléphone confirmé, CNI et compte de versement déposés avant validation."""
+    if not seller.phone_verified_at:
+        raise AccountError("phone_not_verified", "Le téléphone du vendeur n'est pas confirmé.")
+    if not (
+        seller.id_document
+        and seller.payout_wallet
+        and seller.payout_phone
+        and seller.payout_account_name
+    ):
+        raise AccountError("documents_missing", "La CNI ou le compte de versement manque.")
+    return _review(
+        seller,
+        admin,
+        allowed_from={S.PENDING_REVIEW, S.REJECTED},
+        to_status=S.APPROVED,
+        note="",
+        action="seller.approved",
+    )
+
+
+def reject_seller(seller: SellerProfile, admin, reason: str) -> SellerProfile:
+    if not reason.strip():
+        raise AccountError("reason_required", "Indiquez le motif du refus.")
+    return _review(
+        seller,
+        admin,
+        allowed_from={S.PENDING_REVIEW},
+        to_status=S.REJECTED,
+        note=reason.strip(),
+        action="seller.rejected",
+    )
+
+
+def suspend_seller(seller: SellerProfile, admin, reason: str) -> SellerProfile:
+    """DEC-80 : plus de catalogue ni de commande ; historique conservé."""
+    if not reason.strip():
+        raise AccountError("reason_required", "Indiquez le motif de la suspension.")
+    return _review(
+        seller,
+        admin,
+        allowed_from={S.APPROVED},
+        to_status=S.SUSPENDED,
+        note=reason.strip(),
+        action="seller.suspended",
+    )
+
+
+def reactivate_seller(seller: SellerProfile, admin) -> SellerProfile:
+    return _review(
+        seller,
+        admin,
+        allowed_from={S.SUSPENDED},
+        to_status=S.APPROVED,
+        note="",
+        action="seller.reactivated",
+    )

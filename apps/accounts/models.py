@@ -81,6 +81,8 @@ class SellerProfile(PublicIdModel, TimeStampedModel):
     brand_name = models.CharField(max_length=150, blank=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING_REVIEW)
     reviewed_at = models.DateTimeField(null=True, blank=True)
+    # Motif d'un refus ou d'une suspension, montré au vendeur (SC-04, SC-31).
+    review_note = models.CharField(max_length=500, blank=True)
     reviewed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,

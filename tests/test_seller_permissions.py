@@ -46,3 +46,21 @@ def test_seller_views_never_query_products_directly():
     ]
 
     assert offenders == []
+
+
+ADMIN_ROUTES = ["/api/v1/admin/sellers", "/api/v1/admin/orders"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("url", ADMIN_ROUTES)
+def test_anonymous_visitors_are_refused_on_admin_routes(url):
+    assert APIClient().get(url).status_code == 403
+
+
+@pytest.mark.parametrize("url", ADMIN_ROUTES)
+def test_escalation_a_seller_on_admin_routes_gets_403(make_seller, url):
+    """Suite obligatoire « escalade de privilèges » : vendeur sur /admin/* → 403."""
+    client = APIClient()
+    client.force_login(make_seller().user)
+
+    assert client.get(url).status_code == 403

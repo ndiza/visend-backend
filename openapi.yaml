@@ -3,6 +3,356 @@ info:
   title: VISEND API
   version: 0.1.0
 paths:
+  /api/v1/admin/orders:
+    get:
+      operationId: v1_admin_orders_list
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      - in: query
+        name: seller
+        schema:
+          type: string
+        description: Identifiant public du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      - in: query
+        name: zone
+        schema:
+          type: string
+          enum:
+          - dakar
+          - outside
+        description: Dakar ou hors Dakar
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAdminOrderList'
+          description: ''
+  /api/v1/admin/orders/{public_id}:
+    get:
+      operationId: v1_admin_orders_retrieve
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: seller
+        schema:
+          type: string
+        description: Identifiant public du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      - in: query
+        name: zone
+        schema:
+          type: string
+          enum:
+          - dakar
+          - outside
+        description: Dakar ou hors Dakar
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrder'
+          description: ''
+  /api/v1/admin/orders/{public_id}/transitions:
+    post:
+      operationId: v1_admin_orders_transitions_create
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: seller
+        schema:
+          type: string
+        description: Identifiant public du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      - in: query
+        name: zone
+        schema:
+          type: string
+          enum:
+          - dakar
+          - outside
+        description: Dakar ou hors Dakar
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Transition'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Transition'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Transition'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrder'
+          description: ''
+  /api/v1/admin/sellers:
+    get:
+      operationId: v1_admin_sellers_list
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par statut
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAdminSellerList'
+          description: ''
+  /api/v1/admin/sellers/{public_id}:
+    get:
+      operationId: v1_admin_sellers_retrieve
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par statut
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSellerDetail'
+          description: ''
+  /api/v1/admin/sellers/{public_id}/approve:
+    post:
+      operationId: v1_admin_sellers_approve_create
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par statut
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSellerDetail'
+          description: ''
+  /api/v1/admin/sellers/{public_id}/id-document:
+    get:
+      operationId: v1_admin_sellers_id_document_retrieve
+      description: 'DEC-75 : CNI visible par l''admin seulement ; chaque consultation
+        est journalisée.'
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par statut
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+          description: ''
+  /api/v1/admin/sellers/{public_id}/reactivate:
+    post:
+      operationId: v1_admin_sellers_reactivate_create
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par statut
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSellerDetail'
+          description: ''
+  /api/v1/admin/sellers/{public_id}/reject:
+    post:
+      operationId: v1_admin_sellers_reject_create
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par statut
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Reason'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Reason'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Reason'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSellerDetail'
+          description: ''
+  /api/v1/admin/sellers/{public_id}/suspend:
+    post:
+      operationId: v1_admin_sellers_suspend_create
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par statut
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Reason'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Reason'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Reason'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSellerDetail'
+          description: ''
   /api/v1/auth/csrf:
     get:
       operationId: v1_auth_csrf_retrieve
@@ -419,6 +769,176 @@ paths:
           description: ''
 components:
   schemas:
+    AdminOrder:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/OrderStatusEnum'
+        status_label:
+          type: string
+          readOnly: true
+        is_partially_delivered:
+          type: boolean
+          readOnly: true
+        can_cancel:
+          type: boolean
+          readOnly: true
+        customer:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        delivery:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItem'
+          readOnly: true
+        totals:
+          type: object
+          additionalProperties: {}
+          description: 'DEC-55 : total exact à annoncer ; DEC-45 : commission par
+            exemplaire.'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        history:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
+        seller:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        carrier:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+      required:
+      - can_cancel
+      - carrier
+      - created_at
+      - customer
+      - delivery
+      - history
+      - id
+      - is_partially_delivered
+      - items
+      - seller
+      - status_label
+      - totals
+    AdminSeller:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        full_name:
+          type: string
+          maxLength: 150
+        phone:
+          type: string
+          maxLength: 20
+        legal_status:
+          $ref: '#/components/schemas/LegalStatusEnum'
+        status:
+          $ref: '#/components/schemas/SellerStatusEnum'
+        review_note:
+          type: string
+          maxLength: 500
+        phone_verified:
+          type: boolean
+          readOnly: true
+        documents_submitted:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - documents_submitted
+      - full_name
+      - id
+      - legal_status
+      - phone
+      - phone_verified
+    AdminSellerDetail:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        full_name:
+          type: string
+          maxLength: 150
+        phone:
+          type: string
+          maxLength: 20
+        legal_status:
+          $ref: '#/components/schemas/LegalStatusEnum'
+        status:
+          $ref: '#/components/schemas/SellerStatusEnum'
+        review_note:
+          type: string
+          maxLength: 500
+        phone_verified:
+          type: boolean
+          readOnly: true
+        documents_submitted:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        ninea:
+          type: string
+          maxLength: 32
+        payout:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        subscription:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        refusals:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+      required:
+      - created_at
+      - documents_submitted
+      - full_name
+      - id
+      - legal_status
+      - payout
+      - phone
+      - phone_verified
+      - refusals
+      - subscription
+    CarrierKindEnum:
+      enum:
+      - visend_courier
+      - external_carrier
+      type: string
+      description: |-
+        * `visend_courier` - Livreur VISEND
+        * `external_carrier` - Transporteur extérieur
     CustomerInput:
       type: object
       description: 'Client final (DEC-67) : 5 champs obligatoires, 3 facultatifs.'
@@ -581,6 +1101,76 @@ components:
       required:
       - product_id
       - quantity
+    OrderStatusEnum:
+      enum:
+      - new
+      - confirmed
+      - preparing
+      - shipping
+      - delivered
+      - paid
+      - commission_paid
+      - cancelled
+      - delivery_failed
+      - returned
+      type: string
+      description: |-
+        * `new` - Nouvelle
+        * `confirmed` - Confirmée
+        * `preparing` - En préparation
+        * `shipping` - En livraison
+        * `delivered` - Livrée
+        * `paid` - Payée
+        * `commission_paid` - Commission versée
+        * `cancelled` - Annulée
+        * `delivery_failed` - Échec de livraison
+        * `returned` - Retournée
+    PaginatedAdminOrderList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminOrder'
+    PaginatedAdminSellerList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminSeller'
     PaginatedSellerOrderList:
       type: object
       required:
@@ -643,6 +1233,14 @@ components:
           maxLength: 10
       required:
       - code
+    Reason:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+      required:
+      - reason
     RoleEnum:
       enum:
       - seller
@@ -706,7 +1304,7 @@ components:
           format: uuid
           readOnly: true
         status:
-          $ref: '#/components/schemas/StatusEnum'
+          $ref: '#/components/schemas/OrderStatusEnum'
         status_label:
           type: string
           readOnly: true
@@ -757,7 +1355,7 @@ components:
           format: uuid
           readOnly: true
         status:
-          $ref: '#/components/schemas/StatusEnum'
+          $ref: '#/components/schemas/OrderStatusEnum'
         status_label:
           type: string
           readOnly: true
@@ -852,6 +1450,18 @@ components:
       - media
       - name
       - price_xof
+    SellerStatusEnum:
+      enum:
+      - pending_review
+      - approved
+      - rejected
+      - suspended
+      type: string
+      description: |-
+        * `pending_review` - En attente de validation
+        * `approved` - Validé
+        * `rejected` - Refusé
+        * `suspended` - Suspendu
     Signup:
       type: object
       properties:
@@ -872,30 +1482,6 @@ components:
       - legal_status
       - password
       - phone
-    StatusEnum:
-      enum:
-      - new
-      - confirmed
-      - preparing
-      - shipping
-      - delivered
-      - paid
-      - commission_paid
-      - cancelled
-      - delivery_failed
-      - returned
-      type: string
-      description: |-
-        * `new` - Nouvelle
-        * `confirmed` - Confirmée
-        * `preparing` - En préparation
-        * `shipping` - En livraison
-        * `delivered` - Livrée
-        * `paid` - Payée
-        * `commission_paid` - Commission versée
-        * `cancelled` - Annulée
-        * `delivery_failed` - Échec de livraison
-        * `returned` - Retournée
     SubscriptionStateEnum:
       enum:
       - none
@@ -908,6 +1494,30 @@ components:
         * `active` - active
         * `grace` - grace
         * `expired` - expired
+    ToStatusEnum:
+      enum:
+      - cancelled
+      - confirmed
+      - preparing
+      - shipping
+      type: string
+      description: |-
+        * `cancelled` - cancelled
+        * `confirmed` - confirmed
+        * `preparing` - preparing
+        * `shipping` - shipping
+    Transition:
+      type: object
+      properties:
+        to_status:
+          $ref: '#/components/schemas/ToStatusEnum'
+        carrier_kind:
+          $ref: '#/components/schemas/CarrierKindEnum'
+        carrier_name:
+          type: string
+          maxLength: 150
+      required:
+      - to_status
     VerificationDocuments:
       type: object
       properties:

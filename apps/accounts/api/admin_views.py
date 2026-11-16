@@ -1,0 +1,145 @@
+"""Gestion des vendeurs par l'admin (F-ADM-01, UP-04, DEC-75, DEC-80, DEC-85)."""
+
+import mimetypes
+from pathlib import PurePosixPath
+
+from django.http import FileResponse, Http404
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import mixins, serializers, viewsets
+from rest_framework.decorators import action
+from rest_framework.response import Response
+
+from apps.accounts.models import SellerProfile
+from apps.accounts.services import (
+    AccountError,
+    approve_seller,
+    reactivate_seller,
+    reject_seller,
+    suspend_seller,
+)
+from apps.audit.services import record
+from apps.core.exceptions import error_response
+from apps.core.permissions import IsAdminRole
+from apps.logistics.selectors import refusal_stats_for
+from apps.subscriptions.selectors import catalog_access_for
+
+
+class AdminSellerSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(source="public_id", read_only=True)
+    phone_verified = serializers.SerializerMethodField()
+    documents_submitted = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SellerProfile
+        fields = [
+            "id",
+            "full_name",
+            "phone",
+            "legal_status",
+            "status",
+            "review_note",
+            "phone_verified",
+            "documents_submitted",
+            "created_at",
+        ]
+
+    def get_phone_verified(self, seller) -> bool:
+        return seller.phone_verified_at is not None
+
+    def get_documents_submitted(self, seller) -> bool:
+        return bool(seller.id_document) and bool(seller.payout_phone)
+
+
+class AdminSellerDetailSerializer(AdminSellerSerializer):
+    payout = serializers.SerializerMethodField()
+    subscription = serializers.SerializerMethodField()
+    refusals = serializers.SerializerMethodField()
+
+    class Meta(AdminSellerSerializer.Meta):
+        fields = [*AdminSellerSerializer.Meta.fields, "ninea", "payout", "subscription", "refusals"]
+
+    def get_payout(self, seller) -> dict:
+        # DEC-75 : l'admin compare le titulaire du compte au nom de la CNI.
+        return {
+            "wallet": seller.payout_wallet,
+            "phone": seller.payout_phone,
+            "account_name": seller.payout_account_name,
+        }
+
+    def get_subscription(self, seller) -> dict:
+        access = catalog_access_for(seller)
+        return {
+            "level": access.level,
+            "state": access.subscription_state,
+            "ends_at": access.ends_at,
+        }
+
+    def get_refusals(self, seller) -> dict:
+        return refusal_stats_for(seller)
+
+
+class ReasonSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=500)
+
+
+@extend_schema(parameters=[OpenApiParameter("status", str, description="Filtrer par statut")])
+class AdminSellerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    permission_classes = [IsAdminRole]
+    lookup_field = "public_id"
+    lookup_value_converter = "uuid"
+
+    def get_queryset(self):
+        queryset = SellerProfile.objects.order_by("-created_at", "-id")
+        wanted = self.request.query_params.get("status")
+        return queryset.filter(status=wanted) if wanted else queryset
+
+    def get_serializer_class(self):
+        return AdminSellerDetailSerializer if self.action != "list" else AdminSellerSerializer
+
+    def _run(self, request, func, *args):
+        try:
+            seller = func(self.get_object(), request.user, *args)
+        except AccountError as exc:
+            return error_response(request, 400, exc.code, exc.message, exc.details)
+        return Response(AdminSellerDetailSerializer(seller).data)
+
+    @extend_schema(request=None, responses=AdminSellerDetailSerializer)
+    @action(detail=True, methods=["post"])
+    def approve(self, request, public_id=None):
+        return self._run(request, approve_seller)
+
+    @extend_schema(request=ReasonSerializer, responses=AdminSellerDetailSerializer)
+    @action(detail=True, methods=["post"])
+    def reject(self, request, public_id=None):
+        payload = ReasonSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        return self._run(request, reject_seller, payload.validated_data["reason"])
+
+    @extend_schema(request=ReasonSerializer, responses=AdminSellerDetailSerializer)
+    @action(detail=True, methods=["post"])
+    def suspend(self, request, public_id=None):
+        payload = ReasonSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        return self._run(request, suspend_seller, payload.validated_data["reason"])
+
+    @extend_schema(request=None, responses=AdminSellerDetailSerializer)
+    @action(detail=True, methods=["post"])
+    def reactivate(self, request, public_id=None):
+        return self._run(request, reactivate_seller)
+
+    @extend_schema(responses={(200, "image/*"): bytes})
+    @action(detail=True, methods=["get"], url_path="id-document")
+    def id_document(self, request, public_id=None):
+        """DEC-75 : CNI visible par l'admin seulement ; chaque consultation est journalisée."""
+        seller = self.get_object()
+        if not seller.id_document:
+            raise Http404
+        record(request.user, "seller.id_document.viewed", seller)
+        name = PurePosixPath(seller.id_document.name).name
+        response = FileResponse(
+            seller.id_document.open("rb"),
+            content_type=mimetypes.guess_type(name)[0] or "application/octet-stream",
+        )
+        response["Cache-Control"] = "no-store"
+        response["Content-Disposition"] = "inline"
+        return response
