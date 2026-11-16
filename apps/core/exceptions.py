@@ -28,3 +28,18 @@ def api_exception_handler(exc: Exception, context: dict[str, Any]) -> Response |
         }
     }
     return response
+
+
+def error_response(request, status: int, code: str, message: str, details=None) -> Response:
+    """Réponse d'erreur métier au format standard (api-standards §6), avec ses détails."""
+    return Response(
+        {
+            "error": {
+                "code": code,
+                "message": message,
+                "details": details or {},
+                "request_id": getattr(request, "request_id", None),
+            }
+        },
+        status=status,
+    )

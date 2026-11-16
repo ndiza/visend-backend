@@ -19,6 +19,151 @@ paths:
               schema:
                 $ref: '#/components/schemas/SellerAccess'
           description: ''
+  /api/v1/seller/delivery-cities:
+    get:
+      operationId: v1_seller_delivery_cities_list
+      description: Villes de la grille, pour le formulaire de commande (DEC-50, DEC-54,
+        DEC-55).
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DeliveryCity'
+          description: ''
+  /api/v1/seller/orders:
+    get:
+      operationId: v1_seller_orders_list
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSellerOrderList'
+          description: ''
+    post:
+      operationId: v1_seller_orders_create
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+          format: uuid
+        description: Une double soumission avec la même clé ne crée qu'une commande
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderCreate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OrderCreate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OrderCreate'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SellerOrderDetail'
+          description: ''
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SellerOrderDetail'
+          description: ''
+  /api/v1/seller/orders/{public_id}:
+    get:
+      operationId: v1_seller_orders_retrieve
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SellerOrderDetail'
+          description: ''
+  /api/v1/seller/orders/{public_id}/cancel:
+    post:
+      operationId: v1_seller_orders_cancel_create
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SellerOrderDetail'
+          description: ''
   /api/v1/seller/products:
     get:
       operationId: v1_seller_products_list
@@ -122,6 +267,58 @@ paths:
           description: ''
 components:
   schemas:
+    CustomerInput:
+      type: object
+      description: 'Client final (DEC-67) : 5 champs obligatoires, 3 facultatifs.'
+      properties:
+        name:
+          type: string
+          maxLength: 150
+        phone:
+          type: string
+          maxLength: 20
+        address:
+          type: string
+          maxLength: 255
+        landmark:
+          type: string
+          maxLength: 255
+        phone_2:
+          type: string
+          default: ''
+          maxLength: 20
+        comment:
+          type: string
+          default: ''
+          maxLength: 1000
+        preferred_delivery_slot:
+          type: string
+          default: ''
+          maxLength: 100
+      required:
+      - address
+      - landmark
+      - name
+      - phone
+    DeliveryCity:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+        is_dakar:
+          type: boolean
+        transport_fee_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+      required:
+      - id
+      - name
     KindEnum:
       enum:
       - image
@@ -130,6 +327,92 @@ components:
       description: |-
         * `image` - Image
         * `video` - Vidéo
+    OrderCreate:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderLineInput'
+        customer:
+          $ref: '#/components/schemas/CustomerInput'
+        delivery_city_id:
+          type: integer
+      required:
+      - customer
+      - delivery_city_id
+      - items
+    OrderItem:
+      type: object
+      properties:
+        product_id:
+          type: string
+          format: uuid
+          readOnly: true
+        product_name:
+          type: string
+          readOnly: true
+        quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+        quantity_kept:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+        unit_price_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        unit_commission_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+      required:
+      - product_id
+      - product_name
+      - quantity
+      - unit_commission_xof
+      - unit_price_xof
+    OrderLineInput:
+      type: object
+      properties:
+        product_id:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          maximum: 1000
+          minimum: 1
+      required:
+      - product_id
+      - quantity
+    PaginatedSellerOrderList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SellerOrder'
     PaginatedSellerProductList:
       type: object
       required:
@@ -200,6 +483,115 @@ components:
       - download_url
       - id
       - kind
+    SellerOrder:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/StatusEnum'
+        status_label:
+          type: string
+          readOnly: true
+        is_partially_delivered:
+          type: boolean
+          readOnly: true
+        can_cancel:
+          type: boolean
+          readOnly: true
+        customer:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        delivery:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItem'
+          readOnly: true
+        totals:
+          type: object
+          additionalProperties: {}
+          description: 'DEC-55 : total exact à annoncer ; DEC-45 : commission par
+            exemplaire.'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - can_cancel
+      - created_at
+      - customer
+      - delivery
+      - id
+      - is_partially_delivered
+      - items
+      - status_label
+      - totals
+    SellerOrderDetail:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/StatusEnum'
+        status_label:
+          type: string
+          readOnly: true
+        is_partially_delivered:
+          type: boolean
+          readOnly: true
+        can_cancel:
+          type: boolean
+          readOnly: true
+        customer:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        delivery:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItem'
+          readOnly: true
+        totals:
+          type: object
+          additionalProperties: {}
+          description: 'DEC-55 : total exact à annoncer ; DEC-45 : commission par
+            exemplaire.'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        history:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
+      required:
+      - can_cancel
+      - created_at
+      - customer
+      - delivery
+      - history
+      - id
+      - is_partially_delivered
+      - items
+      - status_label
+      - totals
     SellerProduct:
       type: object
       description: 'Produit vu par un vendeur : prix, commission et stock exact (DEC-20,
@@ -245,6 +637,30 @@ components:
       - media
       - name
       - price_xof
+    StatusEnum:
+      enum:
+      - new
+      - confirmed
+      - preparing
+      - shipping
+      - delivered
+      - paid
+      - commission_paid
+      - cancelled
+      - delivery_failed
+      - returned
+      type: string
+      description: |-
+        * `new` - Nouvelle
+        * `confirmed` - Confirmée
+        * `preparing` - En préparation
+        * `shipping` - En livraison
+        * `delivered` - Livrée
+        * `paid` - Payée
+        * `commission_paid` - Commission versée
+        * `cancelled` - Annulée
+        * `delivery_failed` - Échec de livraison
+        * `returned` - Retournée
     SubscriptionStateEnum:
       enum:
       - none

@@ -1,0 +1,134 @@
+from rest_framework import serializers
+
+from apps.orders.models import Order, OrderItem
+from apps.orders.services import SELLER_CANCELLABLE
+
+# DEC-48, DEC-64 : le libellé de l'étape « Livrée » dépend de la zone.
+_DELIVERED_LABELS = {True: "Livrée, en attente de remise", False: "Livrée, en attente de paiement"}
+
+
+def status_label(order: Order) -> str:
+    if order.status == Order.Status.DELIVERED:
+        return _DELIVERED_LABELS[order.is_dakar]
+    return order.get_status_display()
+
+
+# --- Entrée
+
+
+class OrderLineInputSerializer(serializers.Serializer):
+    product_id = serializers.UUIDField()
+    quantity = serializers.IntegerField(min_value=1, max_value=1000)
+
+
+class CustomerInputSerializer(serializers.Serializer):
+    """Client final (DEC-67) : 5 champs obligatoires, 3 facultatifs."""
+
+    name = serializers.CharField(max_length=150)
+    phone = serializers.CharField(max_length=20)
+    address = serializers.CharField(max_length=255)
+    landmark = serializers.CharField(max_length=255)
+    phone_2 = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
+    comment = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="")
+    preferred_delivery_slot = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, default=""
+    )
+
+
+class OrderCreateSerializer(serializers.Serializer):
+    items = OrderLineInputSerializer(many=True, allow_empty=False)
+    customer = CustomerInputSerializer()
+    delivery_city_id = serializers.IntegerField()
+
+
+# --- Sortie
+
+
+class OrderItemSerializer(serializers.ModelSerializer):
+    product_id = serializers.UUIDField(source="product.public_id", read_only=True)
+    product_name = serializers.CharField(source="product.name", read_only=True)
+
+    class Meta:
+        model = OrderItem
+        fields = [
+            "product_id",
+            "product_name",
+            "quantity",
+            "quantity_kept",
+            "unit_price_xof",
+            "unit_commission_xof",
+        ]
+
+
+class SellerOrderSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(source="public_id", read_only=True)
+    status_label = serializers.SerializerMethodField()
+    is_partially_delivered = serializers.BooleanField(read_only=True)
+    can_cancel = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
+    delivery = serializers.SerializerMethodField()
+    items = OrderItemSerializer(many=True, read_only=True)
+    totals = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Order
+        fields = [
+            "id",
+            "status",
+            "status_label",
+            "is_partially_delivered",
+            "can_cancel",
+            "customer",
+            "delivery",
+            "items",
+            "totals",
+            "created_at",
+        ]
+
+    def get_status_label(self, order) -> str:
+        return status_label(order)
+
+    def get_can_cancel(self, order) -> bool:
+        return order.status in SELLER_CANCELLABLE
+
+    def get_customer(self, order) -> dict:
+        return {
+            "name": order.customer_name,
+            "phone": order.customer_phone,
+            "phone_2": order.customer_phone_2,
+            "address": order.customer_address,
+            "landmark": order.customer_landmark,
+            "comment": order.customer_comment,
+            "preferred_delivery_slot": order.preferred_delivery_slot,
+        }
+
+    def get_delivery(self, order) -> dict:
+        return {
+            "city": order.delivery_city.name,
+            "is_dakar": order.is_dakar,
+            "transport_fee_xof": order.transport_fee_xof,
+        }
+
+    def get_totals(self, order) -> dict:
+        """DEC-55 : total exact à annoncer ; DEC-45 : commission par exemplaire."""
+        items = list(order.items.all())
+        products = sum(i.unit_price_xof * i.quantity for i in items)
+        return {
+            "products_xof": products,
+            "transport_xof": order.transport_fee_xof,
+            "to_announce_xof": products + order.transport_fee_xof,
+            "expected_commission_xof": sum(i.unit_commission_xof * i.quantity for i in items),
+        }
+
+
+class SellerOrderDetailSerializer(SellerOrderSerializer):
+    history = serializers.SerializerMethodField()
+
+    class Meta(SellerOrderSerializer.Meta):
+        fields = [*SellerOrderSerializer.Meta.fields, "history"]
+
+    def get_history(self, order) -> list[dict]:
+        return [
+            {"from": e.from_status, "to": e.to_status, "at": e.created_at}
+            for e in order.status_events.order_by("created_at", "id")
+        ]

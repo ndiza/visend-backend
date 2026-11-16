@@ -2,7 +2,7 @@
 
 API REST de VISEND, construite avec Python 3.13, Django 5.2 LTS, Django REST Framework et PostgreSQL 18.
 
-> **État :** modèle de données v1 (étape A1) et **catalogue vendeur filtré par niveau** (étape A2). Pas encore d'inscription ni de connexion par l'API. Voir la documentation centrale dans `../docs/`.
+> **État :** modèle de données v1 (étape A1) et **catalogue vendeur filtré par niveau** (étape A2), **commandes vendeur** (étape A3). Pas encore d'inscription ni de connexion par l'API. Voir la documentation centrale dans `../docs/`.
 
 ## Rôle du dépôt
 
@@ -61,6 +61,10 @@ Voir `.env.example`. Ce fichier ne contient que des valeurs fictives. **Ne jamai
 | `GET /api/v1/seller/access` | Niveau visible, état de l'abonnement (actif, grâce, expiré), commande possible ou non et pourquoi (DEC-70, DEC-73, DEC-75) |
 | `GET /api/v1/seller/products` | Catalogue filtré par niveau (DEC-21, DEC-23). Paramètres `search`, `available=true`, pagination |
 | `GET /api/v1/seller/products/{id}` | Détail d'un produit visible ; 404 sinon |
+| `GET /api/v1/seller/delivery-cities` | Grille des villes (Dakar gratuit, transport par ville) pour le formulaire de commande |
+| `GET · POST /api/v1/seller/orders` | Mes commandes (filtre `status`) ; création avec contrôle du niveau, réservation du stock, en-tête `Idempotency-Key` |
+| `GET /api/v1/seller/orders/{id}` | Détail : produits, client, totaux (à annoncer, commission attendue), libellé d'étape selon la zone, historique |
+| `POST /api/v1/seller/orders/{id}/cancel` | Annulation tant que la commande est Nouvelle ou Confirmée (DEC-65) |
 | `GET /api/v1/seller/products/{id}/media/{media_id}/download` | Téléchargement d'un média d'un produit visible (Nginx `X-Accel-Redirect` en production) |
 
 ## Contribuer

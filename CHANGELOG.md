@@ -27,6 +27,13 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnement
   - Identifiant public des médias (migration en trois temps).
   - Suite obligatoire « visibilité par niveau » : table de vérité (8 commissions × 4 niveaux) × liste, détail, recherche, médias ; scénarios d'abus 1, 3, 4 et 5 ; test d'architecture. 237 tests, couverture de 98 %.
   - `openapi.yaml` régénéré.
+- Catalogue masqué aux vendeurs suspendus (DEC-80).
+- **Commandes vendeur** (étape A3) :
+  - `orders.services.create_order` : contrôle du droit de commander (abonnement, grâce, validation, suspension), produits visibles uniquement, une ligne par produit, prix et commission figés, ville de la grille (Dakar gratuit), **réservation du stock sous verrou** et refus global si le stock manque, historique, clé d'idempotence (une double soumission ne crée qu'une commande).
+  - `transition` : enchaînements autorisés entre les 10 étapes (DEC-64) ; libération du stock à l'annulation et au retour au dépôt, jamais à l'échec (DEC-69).
+  - Annulation : par le vendeur tant que la commande est Nouvelle ou Confirmée, par l'admin jusqu'avant l'expédition (DEC-65).
+  - API : `/seller/orders` (liste, filtre, création, détail, annulation), `/seller/delivery-cities`. Libellé « Livrée » selon la zone (DEC-48). Format d'erreur standard avec détails.
+  - Tests : création, totaux, figement des prix, stock, abus n° 2, comptes bloqués, idempotence, étapes, annulation, isolation entre vendeurs, **concurrence réelle sur la dernière unité**. 282 tests, couverture de 97 %.
 - Hachage des mots de passe en Argon2. Réglages de production durcis (vérifiés par `check --deploy`).
 - Contrat OpenAPI vide `openapi.yaml`.
 - Docker (cibles `dev` et `prod`), `compose.test.yml`, Makefile, ruff, pytest, coverage.

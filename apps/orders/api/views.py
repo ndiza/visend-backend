@@ -1,0 +1,121 @@
+"""Commandes côté vendeur. Le vendeur vient toujours de la session (isolation, MISSION §8)."""
+
+from uuid import UUID
+
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import mixins, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.response import Response
+
+from apps.core.exceptions import error_response
+from apps.core.permissions import IsSeller
+from apps.orders.api.serializers import (
+    OrderCreateSerializer,
+    SellerOrderDetailSerializer,
+    SellerOrderSerializer,
+)
+from apps.orders.models import Order
+from apps.orders.services import (
+    CustomerInfo,
+    OrderError,
+    OrderLineRequest,
+    cancel_order_by_seller,
+    create_order,
+)
+
+_ERROR_STATUS = {
+    "ordering_not_allowed": status.HTTP_403_FORBIDDEN,
+    "insufficient_stock": status.HTTP_409_CONFLICT,
+    "cancellation_not_allowed": status.HTTP_409_CONFLICT,
+    "invalid_transition": status.HTTP_409_CONFLICT,
+    "not_found": status.HTTP_404_NOT_FOUND,
+}
+
+
+def _order_error(request, exc: OrderError) -> Response:
+    return error_response(
+        request,
+        _ERROR_STATUS.get(exc.code, status.HTTP_400_BAD_REQUEST),
+        exc.code,
+        exc.message,
+        exc.details,
+    )
+
+
+@extend_schema(parameters=[OpenApiParameter("status", str, description="Filtrer par étape")])
+class SellerOrderViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    viewsets.GenericViewSet,
+):
+    permission_classes = [IsSeller]
+    lookup_field = "public_id"
+    lookup_value_converter = "uuid"
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):  # génération du schéma OpenAPI
+            return Order.objects.none()
+        queryset = (
+            Order.objects.filter(seller=self.request.user.seller_profile)
+            .select_related("delivery_city")
+            .prefetch_related("items__product", "status_events")
+            .order_by("-created_at", "-id")
+        )
+        wanted = self.request.query_params.get("status")
+        return queryset.filter(status=wanted) if wanted else queryset
+
+    def get_serializer_class(self):
+        if self.action == "create":
+            return OrderCreateSerializer
+        if self.action == "retrieve":
+            return SellerOrderDetailSerializer
+        return SellerOrderSerializer
+
+    @extend_schema(
+        request=OrderCreateSerializer,
+        responses={201: SellerOrderDetailSerializer, 200: SellerOrderDetailSerializer},
+        parameters=[
+            OpenApiParameter(
+                "Idempotency-Key",
+                UUID,
+                OpenApiParameter.HEADER,
+                description="Une double soumission avec la même clé ne crée qu'une commande",
+            )
+        ],
+    )
+    def create(self, request, *args, **kwargs):
+        raw_key = request.headers.get("Idempotency-Key")
+        try:
+            key = UUID(raw_key) if raw_key else None
+        except ValueError:
+            return error_response(
+                request, 400, "invalid_idempotency_key", "Clé d'idempotence invalide."
+            )
+        payload = OrderCreateSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        try:
+            result = create_order(
+                seller=request.user.seller_profile,
+                lines=[OrderLineRequest(i["product_id"], i["quantity"]) for i in data["items"]],
+                customer=CustomerInfo(**data["customer"]),
+                delivery_city_id=data["delivery_city_id"],
+                idempotency_key=key,
+            )
+        except OrderError as exc:
+            return _order_error(request, exc)
+        body = SellerOrderDetailSerializer(result.order).data
+        return Response(
+            body, status=status.HTTP_201_CREATED if result.created else status.HTTP_200_OK
+        )
+
+    @extend_schema(request=None, responses=SellerOrderDetailSerializer)
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, public_id=None):
+        order = self.get_object()  # 404 si la commande n'appartient pas au vendeur
+        try:
+            order = cancel_order_by_seller(request.user.seller_profile, order)
+        except OrderError as exc:
+            return _order_error(request, exc)
+        return Response(SellerOrderDetailSerializer(order).data)

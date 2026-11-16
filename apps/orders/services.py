@@ -1,0 +1,251 @@
+"""Écritures métier des commandes (backend-architecture §2 : services transactionnels).
+
+Règles appliquées :
+- DEC-21, DEC-23 : seuls les produits visibles pour le niveau du vendeur sont commandables.
+- DEC-41 : plusieurs produits par commande, une ligne par produit.
+- DEC-66 : stock réservé dès la création ; commande refusée si le stock est insuffisant.
+- DEC-64 : étapes et enchaînements autorisés ; historique en ajout seul.
+- DEC-65 : le vendeur annule tant que la commande est Nouvelle ou Confirmée ; ensuite l'admin.
+- DEC-69 : le stock réservé est libéré à l'annulation ou au retour au dépôt, jamais à l'échec.
+- DEC-70, DEC-75, DEC-80 : pas de commande hors abonnement, compte non validé ou suspendu.
+"""
+
+from dataclasses import dataclass, field
+from uuid import UUID
+
+from django.db import IntegrityError, transaction
+from django.db.models import F
+
+from apps.accounts.models import SellerProfile
+from apps.catalog.models import Product
+from apps.catalog.selectors import visible_products_for
+from apps.inventory.models import StockMovement
+from apps.logistics.models import DeliveryCity
+from apps.orders.models import Order, OrderItem, OrderStatusEvent
+from apps.subscriptions.selectors import catalog_access_for
+
+S = Order.Status
+
+# DEC-64 : enchaînements autorisés entre les étapes.
+ALLOWED_TRANSITIONS: dict[str, set[str]] = {
+    S.NEW: {S.CONFIRMED, S.CANCELLED},
+    S.CONFIRMED: {S.PREPARING, S.CANCELLED},
+    S.PREPARING: {S.SHIPPING, S.CANCELLED},
+    S.SHIPPING: {S.DELIVERED, S.DELIVERY_FAILED},
+    S.DELIVERY_FAILED: {S.SHIPPING, S.RETURNED},
+    S.DELIVERED: {S.PAID},
+    S.PAID: {S.COMMISSION_PAID},
+    S.CANCELLED: set(),
+    S.RETURNED: set(),
+    S.COMMISSION_PAID: set(),
+}
+SELLER_CANCELLABLE = {S.NEW, S.CONFIRMED}  # DEC-65
+ADMIN_CANCELLABLE = {S.NEW, S.CONFIRMED, S.PREPARING}  # avant l'expédition
+
+
+class OrderError(Exception):
+    """Erreur métier, traduite en réponse API par la couche api/ (format standard)."""
+
+    def __init__(self, code: str, message: str, details: dict | None = None):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.details = details or {}
+
+
+@dataclass
+class OrderLineRequest:
+    product_public_id: UUID
+    quantity: int
+
+
+@dataclass
+class CustomerInfo:
+    """Client final (DEC-67)."""
+
+    name: str
+    phone: str
+    address: str
+    landmark: str
+    phone_2: str = ""
+    comment: str = ""
+    preferred_delivery_slot: str = ""
+
+
+@dataclass
+class CreateOrderResult:
+    order: Order
+    created: bool = True
+    warnings: list[str] = field(default_factory=list)
+
+
+def create_order(
+    *,
+    seller: SellerProfile,
+    lines: list[OrderLineRequest],
+    customer: CustomerInfo,
+    delivery_city_id: int,
+    idempotency_key: UUID | None = None,
+) -> CreateOrderResult:
+    if idempotency_key is not None:
+        existing = Order.objects.filter(seller=seller, idempotency_key=idempotency_key).first()
+        if existing is not None:
+            return CreateOrderResult(order=existing, created=False)
+
+    access = catalog_access_for(seller)
+    if not access.can_order:
+        raise OrderError(
+            "ordering_not_allowed",
+            "Vous ne pouvez pas commander pour le moment.",
+            {"reason": access.reason},
+        )
+    if not lines:
+        raise OrderError("empty_order", "Ajoutez au moins un produit.")
+    public_ids = [line.product_public_id for line in lines]
+    if len(set(public_ids)) != len(public_ids):
+        raise OrderError(
+            "duplicate_product", "Un même produit apparaît deux fois : indiquez une quantité."
+        )
+    if any(line.quantity < 1 for line in lines):
+        raise OrderError("invalid_quantity", "La quantité doit être d'au moins 1.")
+
+    city = DeliveryCity.objects.filter(pk=delivery_city_id, is_active=True).first()
+    if city is None:
+        raise OrderError("unknown_city", "Ville de livraison inconnue.")
+
+    try:
+        with transaction.atomic():
+            # Verrou sur les lignes de stock, dans un ordre stable pour éviter les interblocages.
+            products = {
+                p.public_id: p
+                for p in visible_products_for(seller)
+                .filter(public_id__in=public_ids)
+                .select_for_update()
+                .order_by("id")
+            }
+            missing = [str(pid) for pid in public_ids if pid not in products]
+            if missing:
+                # Abus n° 2 : un produit hors niveau est traité comme inexistant (DEC-23).
+                raise OrderError("unknown_product", "Produit introuvable.", {"products": missing})
+
+            shortages = {
+                str(line.product_public_id): {
+                    "requested": line.quantity,
+                    "available": products[line.product_public_id].stock_available,
+                }
+                for line in lines
+                if line.quantity > products[line.product_public_id].stock_available
+            }
+            if shortages:
+                raise OrderError(
+                    "insufficient_stock", "Stock insuffisant.", {"products": shortages}
+                )
+
+            order = Order.objects.create(
+                seller=seller,
+                plan_level_at_creation=access.level,
+                customer_name=customer.name,
+                customer_phone=customer.phone,
+                customer_phone_2=customer.phone_2,
+                customer_address=customer.address,
+                customer_landmark=customer.landmark,
+                customer_comment=customer.comment,
+                preferred_delivery_slot=customer.preferred_delivery_slot,
+                delivery_city=city,
+                is_dakar=city.is_dakar,
+                transport_fee_xof=0 if city.is_dakar else city.transport_fee_xof,
+                idempotency_key=idempotency_key,
+            )
+            for line in lines:
+                product = products[line.product_public_id]
+                OrderItem.objects.create(
+                    order=order,
+                    product=product,
+                    quantity=line.quantity,
+                    unit_price_xof=product.price_xof,
+                    unit_commission_xof=product.commission_xof,
+                )
+                Product.objects.filter(pk=product.pk).update(
+                    stock_available=F("stock_available") - line.quantity
+                )
+                StockMovement.objects.create(
+                    product=product,
+                    delta=-line.quantity,
+                    reason=StockMovement.Reason.RESERVATION,
+                    order=order,
+                    author=seller.user,
+                )
+            OrderStatusEvent.objects.create(
+                order=order, from_status="", to_status=S.NEW, actor=seller.user
+            )
+    except IntegrityError:
+        # Deux requêtes simultanées avec la même clé : la seconde renvoie la commande créée.
+        if idempotency_key is not None:
+            existing = Order.objects.filter(seller=seller, idempotency_key=idempotency_key).first()
+            if existing is not None:
+                return CreateOrderResult(order=existing, created=False)
+        raise
+    return CreateOrderResult(order=order)
+
+
+def _release_reserved_stock(order: Order, actor, reason: str) -> None:
+    for item in order.items.select_related("product").order_by("product_id"):
+        Product.objects.filter(pk=item.product_id).update(
+            stock_available=F("stock_available") + item.quantity
+        )
+        StockMovement.objects.create(
+            product_id=item.product_id,
+            delta=item.quantity,
+            reason=reason,
+            order=order,
+            author=actor,
+        )
+
+
+def transition(order: Order, to_status: str, *, actor) -> Order:
+    """Change l'étape d'une commande si l'enchaînement est autorisé (DEC-64)."""
+    with transaction.atomic():
+        locked = Order.objects.select_for_update().get(pk=order.pk)
+        if to_status not in ALLOWED_TRANSITIONS[locked.status]:
+            raise OrderError(
+                "invalid_transition",
+                "Cette étape n'est pas possible depuis l'étape actuelle.",
+                {"from": locked.status, "to": to_status},
+            )
+        if to_status == S.CANCELLED:
+            _release_reserved_stock(locked, actor, StockMovement.Reason.RELEASE)
+        elif to_status == S.RETURNED:
+            # DEC-69 : colis revenu au dépôt. Les produits gardés par le client en cas de
+            # livraison partielle sont traités à l'étape de livraison (A4).
+            _release_reserved_stock(locked, actor, StockMovement.Reason.RETURN)
+        OrderStatusEvent.objects.create(
+            order=locked, from_status=locked.status, to_status=to_status, actor=actor
+        )
+        locked.status = to_status
+        locked.save(update_fields=["status", "updated_at"])
+    order.refresh_from_db()
+    return order
+
+
+def cancel_order_by_seller(seller: SellerProfile, order: Order) -> Order:
+    """DEC-65 : annulation par le vendeur, tant que la commande est Nouvelle ou Confirmée."""
+    if order.seller_id != seller.pk:
+        raise OrderError("not_found", "Commande introuvable.")
+    if order.status not in SELLER_CANCELLABLE:
+        raise OrderError(
+            "cancellation_not_allowed",
+            "La commande est déjà en préparation : seul VISEND peut encore l'annuler.",
+            {"status": order.status},
+        )
+    return transition(order, S.CANCELLED, actor=seller.user)
+
+
+def cancel_order_by_admin(order: Order, *, admin) -> Order:
+    """DEC-65 : l'admin annule à toute étape avant l'expédition (ex. rupture, DEC-42)."""
+    if order.status not in ADMIN_CANCELLABLE:
+        raise OrderError(
+            "cancellation_not_allowed",
+            "La commande est déjà expédiée : elle ne peut plus être annulée.",
+            {"status": order.status},
+        )
+    return transition(order, S.CANCELLED, actor=admin)

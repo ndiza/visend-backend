@@ -5,12 +5,20 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from apps.catalog.api.urls import urlpatterns as catalog_urls
 from apps.core.views import healthz
+from apps.logistics.api.views import SellerDeliveryCityListView
+from apps.orders.api.urls import urlpatterns as order_urls
 from apps.subscriptions.api.views import SellerAccessView
 
 # Endpoints métier (docs/api/api-specification.md).
 api_v1: list = [
     path("seller/access", SellerAccessView.as_view(), name="seller-access"),
+    path(
+        "seller/delivery-cities",
+        SellerDeliveryCityListView.as_view(),
+        name="seller-delivery-cities",
+    ),
     *catalog_urls,
+    *order_urls,
 ]
 
 urlpatterns = [

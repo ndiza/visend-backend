@@ -54,6 +54,8 @@ class Order(PublicIdModel, TimeStampedModel):
     carrier_kind = models.CharField(max_length=20, choices=CarrierKind.choices, blank=True)
     # Transporteur extérieur : liste encore à décider (PD-42).
     carrier_name = models.CharField(max_length=150, blank=True)
+    # En-tête Idempotency-Key : une double soumission ne crée qu'une commande (testing-strategy §4).
+    idempotency_key = models.UUIDField(null=True, blank=True, editable=False)
 
     class Meta:
         constraints = [
@@ -86,6 +88,11 @@ class Order(PublicIdModel, TimeStampedModel):
             models.CheckConstraint(
                 condition=Q(carrier_kind__in=["", "visend_courier", "external_carrier"]),
                 name="order_carrier_kind_valid",
+            ),
+            models.UniqueConstraint(
+                fields=["seller", "idempotency_key"],
+                condition=Q(idempotency_key__isnull=False),
+                name="order_unique_idempotency_key_per_seller",
             ),
         ]
         indexes = [

@@ -66,6 +66,23 @@ def subscribe(db):
 
 
 @pytest.fixture
+def make_ordering_seller(make_seller, subscribe, admin_user):
+    """Vendeur validé par l'admin (DEC-75) et abonné au niveau demandé : il peut commander."""
+    from django.utils import timezone
+
+    def _make(level=2, **overrides):
+        seller = make_seller(**overrides)
+        seller.status = SellerProfile.Status.APPROVED
+        seller.reviewed_by = admin_user
+        seller.reviewed_at = timezone.now()
+        seller.save()
+        subscribe(seller, level)
+        return seller
+
+    return _make
+
+
+@pytest.fixture
 def seller_client(db):
     """Client API connecté avec la session d'un vendeur."""
     from rest_framework.test import APIClient

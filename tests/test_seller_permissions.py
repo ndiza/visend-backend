@@ -5,7 +5,12 @@ from pathlib import Path
 import pytest
 from rest_framework.test import APIClient
 
-SELLER_ROUTES = ["/api/v1/seller/products", "/api/v1/seller/access"]
+SELLER_ROUTES = [
+    "/api/v1/seller/products",
+    "/api/v1/seller/access",
+    "/api/v1/seller/orders",
+    "/api/v1/seller/delivery-cities",
+]
 
 
 @pytest.mark.django_db
