@@ -120,3 +120,20 @@ def test_access_endpoint_reports_the_state_for_banners(approved_seller, subscrib
     assert data["subscription_state"] == "grace"
     assert data["can_order"] is True
     assert data["grace_until"] is not None
+
+
+def test_dec80_a_suspended_seller_sees_no_catalog_and_cannot_order(
+    approved_seller, subscribe, product, seller_client
+):
+    subscribe(approved_seller, 4)
+    approved_seller.status = SellerProfile.Status.SUSPENDED
+    approved_seller.save()
+
+    access = catalog_access_for(approved_seller)
+    client = seller_client(approved_seller)
+
+    assert access.visibility_threshold_xof is None
+    assert (access.can_order, access.reason) == (False, "account_suspended")
+    assert client.get("/api/v1/seller/products").json()["count"] == 0
+    assert client.get(f"/api/v1/seller/products/{product.public_id}").status_code == 404
+    assert client.get("/api/v1/seller/access").json()["reason"] == "account_suspended"

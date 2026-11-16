@@ -5,6 +5,7 @@ Règles appliquées :
 - DEC-70 : 3 jours de grâce après l'échéance, pendant lesquels le vendeur peut commander.
 - DEC-73 : après la grâce, catalogue du dernier niveau payé, sans commande possible.
 - DEC-75 : pas de commande tant que l'admin n'a pas validé le compte.
+- DEC-80 : un vendeur suspendu ne voit plus le catalogue et ne peut plus commander.
 """
 
 from dataclasses import dataclass
@@ -48,9 +49,29 @@ def last_paid_subscription(seller: SellerProfile, now: datetime) -> Subscription
     )
 
 
+def _state(subscription: Subscription, now: datetime) -> str:
+    if now <= subscription.ends_at:
+        return "active"
+    if now <= subscription.ends_at + GRACE_PERIOD:
+        return "grace"
+    return "expired"
+
+
 def catalog_access_for(seller: SellerProfile, now: datetime | None = None) -> CatalogAccess:
     now = now or timezone.now()
     subscription = last_paid_subscription(seller, now)
+
+    # DEC-80 : un vendeur suspendu ne voit plus le catalogue et ne peut plus commander.
+    if seller.status == SellerProfile.Status.SUSPENDED:
+        return CatalogAccess(
+            level=None,
+            visibility_threshold_xof=None,
+            subscription_state=_state(subscription, now) if subscription else "none",
+            ends_at=subscription.ends_at if subscription else None,
+            grace_until=subscription.ends_at + GRACE_PERIOD if subscription else None,
+            can_order=False,
+            reason="account_suspended",
+        )
 
     if subscription is None:
         return CatalogAccess(
@@ -64,12 +85,7 @@ def catalog_access_for(seller: SellerProfile, now: datetime | None = None) -> Ca
         )
 
     grace_until = subscription.ends_at + GRACE_PERIOD
-    if now <= subscription.ends_at:
-        state = "active"
-    elif now <= grace_until:
-        state = "grace"
-    else:
-        state = "expired"
+    state = _state(subscription, now)
 
     if state == "expired":
         can_order, reason = False, "subscription_expired"
