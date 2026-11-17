@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from django.db.models import Count
+from django.db.models import Count, Q
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -48,7 +48,12 @@ def _order_error(request, exc: OrderError) -> Response:
     )
 
 
-@extend_schema(parameters=[OpenApiParameter("status", str, description="Filtrer par étape")])
+@extend_schema(
+    parameters=[
+        OpenApiParameter("status", str, description="Filtrer par étape"),
+        OpenApiParameter("search", str, description="Nom ou téléphone du client"),
+    ]
+)
 class SellerOrderViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
@@ -64,12 +69,21 @@ class SellerOrderViewSet(
             return Order.objects.none()
         queryset = (
             Order.objects.filter(seller=self.request.user.seller_profile)
-            .select_related("delivery_city")
+            .select_related("delivery_city", "commission")
             .prefetch_related("items__product", "status_events")
             .order_by("-created_at", "-id")
         )
         wanted = self.request.query_params.get("status")
-        return queryset.filter(status=wanted) if wanted else queryset
+        if wanted:
+            queryset = queryset.filter(status=wanted)
+        search = self.request.query_params.get("search", "").strip()
+        if search:
+            digits = "".join(c for c in search if c.isdigit())
+            match = Q(customer_name__icontains=search)
+            if len(digits) >= 4:  # un bout de numéro suffit : « 4567 » retrouve +221761234567
+                match |= Q(customer_phone__contains=digits) | Q(customer_phone_2__contains=digits)
+            queryset = queryset.filter(match)
+        return queryset
 
     @extend_schema(
         parameters=[],

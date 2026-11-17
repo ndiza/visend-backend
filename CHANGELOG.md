@@ -6,6 +6,13 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnement
 
 ### Ajouté
 
+- Commande `create_admin` (et `make create-admin NAME=…`) : administrateur VISEND au rôle « admin », mot de passe aléatoire affiché une seule fois. `createsuperuser` ne donnait pas ce rôle.
+- Commandes vendeur : recherche `?search=` (nom ou bout de téléphone du client), libellé de chaque étape dans l'historique, commission de la commande et son échéance.
+
+### Corrigé
+
+- Totaux d'une commande après livraison : seuls les exemplaires gardés comptent (DEC-43, DEC-45) ; une commande partiellement livrée affichait le montant et la commission de la commande entière.
+
 - `POST /seller/orders/quote` : récapitulatif avant validation (total à annoncer, transport, commission, ruptures), mêmes contrôles et mêmes montants que la création, sans rien créer ni réserver.
 - Médias produit : `size_bytes` (taille affichée avant un téléchargement, vidéos jusqu'à 100 Mo).
 - Catalogue vendeur trié dans l'ordre alphabétique français (collation ICU `fr-x-icu`).

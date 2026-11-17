@@ -953,6 +953,11 @@ paths:
         schema:
           type: integer
       - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou téléphone du client
+      - in: query
         name: status
         schema:
           type: string
@@ -977,6 +982,11 @@ paths:
           type: string
           format: uuid
         description: Une double soumission avec la même clé ne crée qu'une commande
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou téléphone du client
       - in: query
         name: status
         schema:
@@ -1022,6 +1032,11 @@ paths:
           format: uuid
         required: true
       - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou téléphone du client
+      - in: query
         name: status
         schema:
           type: string
@@ -1048,6 +1063,11 @@ paths:
           format: uuid
         required: true
       - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou téléphone du client
+      - in: query
         name: status
         schema:
           type: string
@@ -1071,6 +1091,11 @@ paths:
 
         Ne crée rien et ne réserve rien. Montants identiques à ceux de la commande créée.
       parameters:
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou téléphone du client
       - in: query
         name: status
         schema:
@@ -1117,6 +1142,11 @@ paths:
         description: Nombre de résultats à retourner par page.
         schema:
           type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou téléphone du client
       - in: query
         name: status
         schema:
@@ -1295,8 +1325,12 @@ components:
         totals:
           type: object
           additionalProperties: {}
-          description: 'DEC-55 : total exact à annoncer ; DEC-45 : commission par
-            exemplaire.'
+          description: |-
+            DEC-55 : total exact à annoncer ; DEC-45 : commission par exemplaire.
+
+            Une fois la livraison saisie, seuls les exemplaires gardés comptent : le client ne paie
+            que ce qu'il garde (DEC-43) et la commission porte sur les exemplaires gardés (DEC-45).
+            Le transport hors de Dakar reste dû en entier (DEC-51).
           readOnly: true
         created_at:
           type: string
@@ -1307,6 +1341,13 @@ components:
           items:
             type: object
             additionalProperties: {}
+          readOnly: true
+        commission:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          description: 'Commission créée à l''encaissement : montant, retenue éventuelle,
+            échéance (DEC-63).'
           readOnly: true
         seller:
           type: object
@@ -1326,6 +1367,7 @@ components:
       required:
       - can_cancel
       - carrier
+      - commission
       - created_at
       - customer
       - delivery
@@ -2180,8 +2222,12 @@ components:
         totals:
           type: object
           additionalProperties: {}
-          description: 'DEC-55 : total exact à annoncer ; DEC-45 : commission par
-            exemplaire.'
+          description: |-
+            DEC-55 : total exact à annoncer ; DEC-45 : commission par exemplaire.
+
+            Une fois la livraison saisie, seuls les exemplaires gardés comptent : le client ne paie
+            que ce qu'il garde (DEC-43) et la commission porte sur les exemplaires gardés (DEC-45).
+            Le transport hors de Dakar reste dû en entier (DEC-51).
           readOnly: true
         created_at:
           type: string
@@ -2244,8 +2290,12 @@ components:
         totals:
           type: object
           additionalProperties: {}
-          description: 'DEC-55 : total exact à annoncer ; DEC-45 : commission par
-            exemplaire.'
+          description: |-
+            DEC-55 : total exact à annoncer ; DEC-45 : commission par exemplaire.
+
+            Une fois la livraison saisie, seuls les exemplaires gardés comptent : le client ne paie
+            que ce qu'il garde (DEC-43) et la commission porte sur les exemplaires gardés (DEC-45).
+            Le transport hors de Dakar reste dû en entier (DEC-51).
           readOnly: true
         created_at:
           type: string
@@ -2257,8 +2307,16 @@ components:
             type: object
             additionalProperties: {}
           readOnly: true
+        commission:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          description: 'Commission créée à l''encaissement : montant, retenue éventuelle,
+            échéance (DEC-63).'
+          readOnly: true
       required:
       - can_cancel
+      - commission
       - created_at
       - customer
       - delivery

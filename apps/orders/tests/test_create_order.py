@@ -37,6 +37,7 @@ def test_dec41_dec55_an_order_outside_dakar_with_two_products(client, watch, bag
         "transport_xof": 2_500,
         "to_announce_xof": 54_500,
         "expected_commission_xof": 13_500,
+        "counts_kept_only": False,
     }
     assert body["delivery"] == {"city": "Thiès", "is_dakar": False, "transport_fee_xof": 2_500}
     assert body["customer"]["preferred_delivery_slot"] == "Après 17 h"

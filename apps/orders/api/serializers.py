@@ -7,10 +7,14 @@ from apps.orders.services import SELLER_CANCELLABLE
 _DELIVERED_LABELS = {True: "Livrée, en attente de remise", False: "Livrée, en attente de paiement"}
 
 
+def label_for(status: str, is_dakar: bool) -> str:
+    if status == Order.Status.DELIVERED:
+        return _DELIVERED_LABELS[is_dakar]
+    return Order.Status(status).label if status else ""
+
+
 def status_label(order: Order) -> str:
-    if order.status == Order.Status.DELIVERED:
-        return _DELIVERED_LABELS[order.is_dakar]
-    return order.get_status_display()
+    return label_for(order.status, order.is_dakar)
 
 
 # --- Entrée
@@ -147,25 +151,56 @@ class SellerOrderSerializer(serializers.ModelSerializer):
         }
 
     def get_totals(self, order) -> dict:
-        """DEC-55 : total exact à annoncer ; DEC-45 : commission par exemplaire."""
+        """DEC-55 : total exact à annoncer ; DEC-45 : commission par exemplaire.
+
+        Une fois la livraison saisie, seuls les exemplaires gardés comptent : le client ne paie
+        que ce qu'il garde (DEC-43) et la commission porte sur les exemplaires gardés (DEC-45).
+        Le transport hors de Dakar reste dû en entier (DEC-51).
+        """
         items = list(order.items.all())
-        products = sum(i.unit_price_xof * i.quantity for i in items)
+        delivered = bool(items) and all(i.quantity_kept is not None for i in items)
+
+        def units(item):
+            return item.quantity_kept if delivered else item.quantity
+
+        products = sum(i.unit_price_xof * units(i) for i in items)
         return {
             "products_xof": products,
             "transport_xof": order.transport_fee_xof,
             "to_announce_xof": products + order.transport_fee_xof,
-            "expected_commission_xof": sum(i.unit_commission_xof * i.quantity for i in items),
+            "expected_commission_xof": sum(i.unit_commission_xof * units(i) for i in items),
+            "counts_kept_only": delivered,
         }
 
 
 class SellerOrderDetailSerializer(SellerOrderSerializer):
     history = serializers.SerializerMethodField()
+    commission = serializers.SerializerMethodField()
 
     class Meta(SellerOrderSerializer.Meta):
-        fields = [*SellerOrderSerializer.Meta.fields, "history"]
+        fields = [*SellerOrderSerializer.Meta.fields, "history", "commission"]
+
+    def get_commission(self, order) -> dict | None:
+        """Commission créée à l'encaissement : montant, retenue éventuelle, échéance (DEC-63)."""
+        commission = getattr(order, "commission", None)
+        if commission is None:
+            return None
+        return {
+            "amount_xof": commission.amount_xof,
+            "deducted_xof": commission.deducted_xof,
+            "net_xof": commission.net_xof,
+            "due_at": commission.due_at,
+            "status": commission.status,
+            "status_label": commission.get_status_display(),
+        }
 
     def get_history(self, order) -> list[dict]:
         return [
-            {"from": e.from_status, "to": e.to_status, "at": e.created_at}
+            {
+                "from": e.from_status,
+                "to": e.to_status,
+                "label": label_for(e.to_status, order.is_dakar),
+                "at": e.created_at,
+            }
             for e in order.status_events.order_by("created_at", "id")
         ]

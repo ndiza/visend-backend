@@ -18,7 +18,8 @@ def test_dec55_the_quote_matches_the_order_that_will_be_created(client, watch, b
     ).json()
     order = client.post(URL, _payload(thies, (watch, 2), (bag, 1)), format="json").json()
 
-    assert {k: quote[k] for k in order["totals"]} == order["totals"]
+    money = ("products_xof", "transport_xof", "to_announce_xof", "expected_commission_xof")
+    assert {k: quote[k] for k in money} == {k: order["totals"][k] for k in money}
     assert quote["city"] == {"id": thies.id, "name": "Thiès", "is_dakar": False}
     assert quote["lines"][0] == {
         "product_id": str(watch.public_id),

@@ -184,6 +184,21 @@ def test_dec43_partial_delivery_commission_only_on_kept_products(admin_client, s
     assert Commission.objects.get(order=order).amount_xof == 6_000  # pas de commission sur le sac
 
 
+def test_dec43_dec45_after_delivery_the_seller_sees_the_kept_amounts(
+    admin_client, shipped, watch, bag, seller, seller_client
+):
+    order = shipped([(watch, 2), (bag, 1)])
+    _deliver(admin_client, order, [(watch, 2), (bag, 0)], amount=30_000)
+
+    totals = seller_client(seller).get(f"/api/v1/seller/orders/{order.public_id}").json()["totals"]
+
+    # Le sac refusé ne compte plus : ni dans le montant encaissé, ni dans la commission.
+    assert totals["products_xof"] == 30_000
+    assert totals["to_announce_xof"] == 30_000
+    assert totals["expected_commission_xof"] == 6_000
+    assert totals["counts_kept_only"] is True
+
+
 # --- Produits refusés lors d'une livraison partielle (DEC-91)
 
 
