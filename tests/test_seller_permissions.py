@@ -73,6 +73,7 @@ ADMIN_ROUTES = [
     "/api/v1/admin/settings/receiving-accounts",
     "/api/v1/admin/cities",
     "/api/v1/admin/plans",
+    "/api/v1/admin/journal",
 ]
 
 

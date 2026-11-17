@@ -5,6 +5,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.routers import SimpleRouter
 
 from apps.accounts.api.urls import urlpatterns as account_urls
+from apps.audit.admin_views import AdminJournalView
 from apps.catalog.api.urls import urlpatterns as catalog_urls
 from apps.commissions.api.urls import urlpatterns as commission_urls
 from apps.core.views import healthz
@@ -21,6 +22,7 @@ city_router.register("admin/cities", AdminCityViewSet, basename="admin-city")
 api_v1: list = [
     path("seller/access", SellerAccessView.as_view(), name="seller-access"),
     path("admin/plans", AdminPlansView.as_view(), name="admin-plans"),
+    path("admin/journal", AdminJournalView.as_view(), name="admin-journal"),
     path(
         "admin/sellers/<uuid:public_id>/subscriptions",
         AdminSellerSubscriptionsView.as_view(),

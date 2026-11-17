@@ -171,6 +171,44 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdminWorkQueues'
           description: ''
+  /api/v1/admin/journal:
+    get:
+      operationId: v1_admin_journal_list
+      parameters:
+      - in: query
+        name: actor
+        schema:
+          type: string
+        description: Identifiant de l'auteur
+      - in: query
+        name: category
+        schema:
+          type: string
+          enum:
+          - cities
+          - money
+          - orders
+          - products
+          - sellers
+          - stock
+        description: Catégorie
+      - in: query
+        name: page
+        schema:
+          type: integer
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/GlobalJournalEntry'
+          description: ''
   /api/v1/admin/orders:
     get:
       operationId: v1_admin_orders_list
@@ -2823,6 +2861,38 @@ components:
       - products_xof
       - to_collect_xof
       - transport_xof
+    GlobalJournalEntry:
+      type: object
+      description: Une ligne de l'historique (DEC-97).
+      properties:
+        action:
+          type: string
+        label:
+          type: string
+        actor:
+          type: string
+        at:
+          type: string
+          format: date-time
+        before:
+          type: object
+          additionalProperties: {}
+        after:
+          type: object
+          additionalProperties: {}
+        object:
+          type: string
+        link:
+          type: string
+      required:
+      - action
+      - actor
+      - after
+      - at
+      - before
+      - label
+      - link
+      - object
     JournalEntry:
       type: object
       description: Une ligne de l'historique (DEC-97).
