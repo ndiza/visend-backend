@@ -1893,9 +1893,12 @@ components:
           type: integer
         refused_returns_pending:
           type: integer
+        commissions_due:
+          type: integer
       required:
       - cash_overdue
       - cash_to_confirm
+      - commissions_due
       - orders_shipping
       - orders_to_confirm
       - orders_to_prepare

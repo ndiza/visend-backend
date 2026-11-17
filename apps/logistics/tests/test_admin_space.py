@@ -209,6 +209,7 @@ def test_dashboard_counts_each_work_queue(admin_client, shipped, watch, bag, thi
     assert counts["cash_to_confirm"] == 1
     assert counts["payments_pending"] == 1
     assert counts["refused_returns_pending"] == 1
+    assert counts["commissions_due"] == 0  # espèces pas encore remises : aucune commission
 
 
 def test_dashboard_is_for_admins_only(seller, seller_client):

@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import SellerProfile
 from apps.audit.services import record
+from apps.commissions.models import Commission
 from apps.core.permissions import IsAdminRole
 from apps.logistics.models import ReceivingAccounts
 from apps.orders.api.admin_views import CASH_REMITTANCE_DELAY
@@ -30,6 +31,7 @@ _Counts = inline_serializer(
             "cash_overdue",
             "payments_pending",
             "refused_returns_pending",
+            "commissions_due",
         )
     },
 )
@@ -76,6 +78,7 @@ class AdminDashboardView(APIView):
                 ).count(),
                 "payments_pending": orders.filter(status=S.DELIVERED, is_dakar=False).count(),
                 "refused_returns_pending": len(refused_pending),
+                "commissions_due": Commission.objects.filter(status=Commission.Status.DUE).count(),
             }
         )
 
