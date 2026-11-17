@@ -270,3 +270,14 @@ def test_next_steps_follow_the_server_rules(admin_client, make_order, shipped, w
     ]
     # En livraison : le résultat se saisit par la livraison, pas par une étape.
     assert admin_client.get(f"{ORDERS}/{on_the_road.public_id}").json()["next_steps"] == []
+
+
+def test_journal_names_each_step(admin_client, make_order):
+    order = make_order()
+    admin_client.post(
+        f"{ORDERS}/{order.public_id}/transitions", {"to_status": "confirmed"}, format="json"
+    )
+
+    labels = [e["label"] for e in _journal(admin_client, order)]
+
+    assert labels == ["Étape : Confirmée"]

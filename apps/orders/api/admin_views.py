@@ -27,7 +27,7 @@ from apps.logistics.services import (
     delivery_quote,
     record_delivery,
 )
-from apps.orders.api.serializers import SellerOrderDetailSerializer
+from apps.orders.api.serializers import SellerOrderDetailSerializer, label_for
 from apps.orders.api.views import _order_error
 from apps.orders.models import Order
 from apps.orders.services import (
@@ -313,7 +313,14 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
     @action(detail=True, methods=["get"])
     def journal(self, request, public_id=None):
         """Historique des actions, avec auteur, date, montants et quantités (DEC-97)."""
-        return Response(JournalEntrySerializer(journal_for(self.get_object()), many=True).data)
+        order = self.get_object()
+        entries = journal_for(order)
+        for entry in entries:
+            target = entry["after"].get("status")
+            if entry["action"] == "order.transition" and target:
+                # « Étape : Confirmée » plutôt que « Étape changée » (libellé selon la zone).
+                entry["label"] = f"Étape : {label_for(target, order.is_dakar)}"
+        return Response(JournalEntrySerializer(entries, many=True).data)
 
     @extend_schema(request=None, responses=AdminOrderSerializer)
     @action(detail=True, methods=["post"], url_path="refused-return")
