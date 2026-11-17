@@ -1,0 +1,142 @@
+"""Activation et prolongation manuelles d'un abonnement par l'admin (DEC-71, SC-39)."""
+
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.audit.models import AuditEvent
+from apps.core.working_time import add_months
+from apps.subscriptions.models import Subscription, SubscriptionPayment
+from apps.subscriptions.selectors import catalog_access_for
+
+
+@pytest.fixture
+def admin(admin_user):
+    client = APIClient()
+    client.force_login(admin_user)
+    return client
+
+
+def _url(seller):
+    return f"/api/v1/admin/sellers/{seller.public_id}/subscriptions"
+
+
+def _activate(admin, seller, **overrides):
+    body = {
+        "level": 2,
+        "months": 1,
+        "start": "now",
+        "method": "wave",
+        "reference": "WV-ABO-1",
+        **overrides,
+    }
+    return admin.post(_url(seller), body, format="json")
+
+
+def test_activating_from_today_opens_the_catalogue_and_logs_everything(
+    admin, admin_user, approved_seller
+):
+    response = _activate(admin, approved_seller, months=2)
+
+    assert response.status_code == 201
+    sub = Subscription.objects.get(seller=approved_seller)
+    assert sub.price_xof == 2 * 14_900  # prix du niveau 2 × 2 mois, calculé par le serveur
+    assert sub.ends_at == add_months(sub.starts_at, 2)
+    payment = SubscriptionPayment.objects.get()
+    assert (payment.provider, payment.provider_reference, payment.amount_xof) == (
+        "manual-wave",
+        "WV-ABO-1",
+        29_800,
+    )
+    access = catalog_access_for(approved_seller)
+    assert (access.level, access.subscription_state, access.can_order) == (2, "active", True)
+    event = AuditEvent.objects.get(action="subscription.activated")
+    assert event.actor == admin_user
+    assert event.after["amount_xof"] == 29_800 and event.after["reference"] == "WV-ABO-1"
+    journal = admin.get(f"/api/v1/admin/sellers/{approved_seller.public_id}/journal").json()
+    assert journal[-1]["label"] == "Abonnement activé ou prolongé"
+
+
+def test_extending_continues_right_after_the_current_period(admin, approved_seller, subscribe):
+    now = timezone.now()
+    current = subscribe(
+        approved_seller, 1, starts_at=now - timedelta(days=20), ends_at=now + timedelta(days=10)
+    )
+
+    _activate(
+        admin,
+        approved_seller,
+        level=1,
+        start="after_current",
+        reference="OM-2",
+        method="orange_money",
+    )
+
+    new = Subscription.objects.filter(seller=approved_seller).order_by("-ends_at").first()
+    assert new.starts_at == current.ends_at
+    current.refresh_from_db()
+    assert current.status == "expired"  # un seul « actif » ; l'historique payé est gardé
+    assert catalog_access_for(approved_seller).level == 1
+
+
+def test_extending_during_the_grace_period_continues_from_the_end(
+    admin, approved_seller, subscribe
+):
+    now = timezone.now()
+    current = subscribe(
+        approved_seller, 2, starts_at=now - timedelta(days=31), ends_at=now - timedelta(days=1)
+    )
+
+    _activate(admin, approved_seller, start="after_current")
+
+    new = Subscription.objects.filter(seller=approved_seller).order_by("-ends_at").first()
+    assert new.starts_at == current.ends_at  # choix de l'admin : continuer sans trou
+
+
+def test_nothing_to_extend_without_a_current_period(admin, approved_seller):
+    response = _activate(admin, approved_seller, start="after_current")
+
+    assert response.json()["error"]["code"] == "no_current_period"
+    assert Subscription.objects.count() == 0
+
+
+def test_the_same_payment_reference_cannot_be_recorded_twice(admin, approved_seller):
+    _activate(admin, approved_seller)
+
+    again = _activate(admin, approved_seller, start="after_current")
+
+    assert again.json()["error"]["code"] == "duplicate_reference"
+    assert Subscription.objects.filter(seller=approved_seller).count() == 1
+    assert SubscriptionPayment.objects.count() == 1
+
+
+@pytest.mark.parametrize("overrides", [{"reference": " "}, {"level": 9}, {"months": 13}])
+def test_invalid_activation_changes_nothing(admin, approved_seller, overrides):
+    response = _activate(admin, approved_seller, **overrides)
+
+    assert response.status_code == 400  # refusé (par la validation ou par le service)
+    assert Subscription.objects.count() == 0
+
+
+def test_history_and_plans_are_listed(admin, approved_seller):
+    _activate(admin, approved_seller)
+
+    body = admin.get(_url(approved_seller)).json()
+    plans = admin.get("/api/v1/admin/plans").json()
+
+    assert body["current"]["level"] == 2
+    assert body["history"][0]["payments"][0]["reference"] == "WV-ABO-1"
+    assert [p["level"] for p in plans] == [1, 2, 3, 4]
+
+
+def test_a_seller_cannot_activate_a_subscription(approved_seller, seller_client):
+    response = seller_client(approved_seller).post(
+        _url(approved_seller),
+        {"level": 4, "months": 12, "start": "now", "method": "cash", "reference": "x"},
+        format="json",
+    )
+
+    assert response.status_code == 403
+    assert Subscription.objects.count() == 0

@@ -19,6 +19,7 @@ ACTION_LABELS = {
     "payout.succeeded": "Versement réussi",
     "payout.failed": "Versement échoué",
     "settings.receiving_accounts.updated": "Numéros de réception modifiés",
+    "subscription.activated": "Abonnement activé ou prolongé",
     "product.created": "Produit créé",
     "product.updated": "Produit modifié",
     "product.stock_adjusted": "Stock corrigé",

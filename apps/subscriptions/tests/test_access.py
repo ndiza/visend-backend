@@ -9,15 +9,6 @@ from apps.accounts.models import SellerProfile
 from apps.subscriptions.selectors import catalog_access_for, renewal_reminder
 
 
-@pytest.fixture
-def approved_seller(seller, admin_user):
-    seller.status = SellerProfile.Status.APPROVED
-    seller.reviewed_by = admin_user
-    seller.reviewed_at = timezone.now()
-    seller.save()
-    return seller
-
-
 def _period(subscribe, seller, level, *, ended_days_ago, status="active"):
     now = timezone.now()
     ends_at = now - timedelta(days=ended_days_ago)

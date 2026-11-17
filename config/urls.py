@@ -9,11 +9,18 @@ from apps.commissions.api.urls import urlpatterns as commission_urls
 from apps.core.views import healthz
 from apps.logistics.api.views import SellerDeliveryCityListView
 from apps.orders.api.urls import urlpatterns as order_urls
+from apps.subscriptions.api.admin_views import AdminPlansView, AdminSellerSubscriptionsView
 from apps.subscriptions.api.views import SellerAccessView
 
 # Endpoints métier (docs/api/api-specification.md).
 api_v1: list = [
     path("seller/access", SellerAccessView.as_view(), name="seller-access"),
+    path("admin/plans", AdminPlansView.as_view(), name="admin-plans"),
+    path(
+        "admin/sellers/<uuid:public_id>/subscriptions",
+        AdminSellerSubscriptionsView.as_view(),
+        name="admin-seller-subscriptions",
+    ),
     path(
         "seller/delivery-cities",
         SellerDeliveryCityListView.as_view(),
