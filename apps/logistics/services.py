@@ -9,9 +9,8 @@ Règles appliquées :
 - DEC-69 : un échec de livraison ne libère pas le stock (retour au dépôt : étape « Retournée »).
 - DEC-84, DEC-85 : refus total hors de Dakar → aller-retour (2 × tarif de la ville) dû par le
   vendeur, sauf pendant les 3 mois qui suivent son inscription. Pas de retenue dans Dakar.
-
-PROPOSITION — NON VALIDÉE : en cas de refus partiel, les produits refusés sont remis en stock
-dès la saisie de la livraison (DEC-43 ne précise pas le moment).
+- DEC-91 : en cas de refus partiel, les produits refusés ne reviennent en stock qu'à leur retour
+  au dépôt, confirmé par l'admin (confirm_refused_return), comme pour un échec de livraison.
 """
 
 from uuid import UUID
@@ -100,19 +99,38 @@ def _record_kept_items(order: Order, admin, kept: dict[UUID, int]) -> None:
             )
         item.quantity_kept = quantity
         item.save(update_fields=["quantity_kept"])
-        refused = item.quantity - quantity
-        if refused:
-            Product.objects.filter(pk=item.product_id).update(
-                stock_available=F("stock_available") + refused
+    # DEC-91 : les produits refusés restent hors stock jusqu'à leur retour au dépôt.
+
+
+def confirm_refused_return(order: Order, *, admin) -> Order:
+    """DEC-91 : les produits refusés d'une livraison partielle sont revenus au dépôt."""
+    with transaction.atomic():
+        order = Order.objects.select_for_update().get(pk=order.pk)
+        if order.refused_returned_at is not None:
+            raise OrderError(
+                "refused_already_returned", "Le retour de ces produits est déjà enregistré."
             )
-            StockMovement.objects.create(
-                product_id=item.product_id,
-                delta=refused,
-                reason=StockMovement.Reason.RETURN,
-                order=order,
-                author=admin,
-                note="Produits refusés à la livraison",
+        if not order.is_partially_delivered:
+            raise OrderError(
+                "no_refused_items", "Cette commande n'a pas de produits refusés à la livraison."
             )
+        for item in order.items.order_by("product_id"):
+            refused = item.quantity - item.quantity_kept
+            if refused:
+                Product.objects.filter(pk=item.product_id).update(
+                    stock_available=F("stock_available") + refused
+                )
+                StockMovement.objects.create(
+                    product_id=item.product_id,
+                    delta=refused,
+                    reason=StockMovement.Reason.RETURN,
+                    order=order,
+                    author=admin,
+                    note="Produits refusés revenus au dépôt",
+                )
+        order.refused_returned_at = timezone.now()
+        order.save(update_fields=["refused_returned_at", "updated_at"])
+    return order
 
 
 def _charge_refusal(order: Order) -> None:

@@ -6,6 +6,15 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnement
 
 ### Ajouté
 
+- Inscription : `accept_terms` obligatoire (DEC-90), date d'acceptation dans `SellerProfile.terms_accepted_at` (migration `accounts.0006`).
+
+### Modifié
+
+- Livraison partielle (DEC-91) : les produits refusés ne reviennent plus en stock à la saisie de la livraison, mais quand l'admin confirme leur retour au dépôt (`POST /admin/orders/{id}/refused-return`, journalisé, une seule fois ; champ `Order.refused_returned_at`, migration `orders.0003` ; filtre admin `refused_return_pending`).
+- Mot de passe : 8 caractères minimum au lieu de 10 ; les mots de passe courants restent refusés (DEC-88).
+
+### Ajouté (étapes précédentes)
+
 - Socle Django 5.2 LTS + DRF : réglages par environnement, `/healthz`, format d'erreur JSON unique, en-tête `X-Request-ID`, pagination standard, logs JSON.
 - Modèle utilisateur personnalisé `accounts.User` et sa migration initiale.
 - **Modèle de données v1** (étape A1), à partir des décisions DEC-01 à DEC-76 :

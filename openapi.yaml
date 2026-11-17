@@ -54,6 +54,13 @@ paths:
         schema:
           type: integer
       - in: query
+        name: refused_return_pending
+        schema:
+          type: string
+          enum:
+          - 'true'
+        description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
         name: seller
         schema:
           type: string
@@ -92,6 +99,13 @@ paths:
           type: string
           format: uuid
         required: true
+      - in: query
+        name: refused_return_pending
+        schema:
+          type: string
+          enum:
+          - 'true'
+        description: Produits refusés (livraison partielle) attendus au dépôt
       - in: query
         name: seller
         schema:
@@ -132,6 +146,13 @@ paths:
           format: uuid
         required: true
       - in: query
+        name: refused_return_pending
+        schema:
+          type: string
+          enum:
+          - 'true'
+        description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
         name: seller
         schema:
           type: string
@@ -170,6 +191,13 @@ paths:
           type: string
           format: uuid
         required: true
+      - in: query
+        name: refused_return_pending
+        schema:
+          type: string
+          enum:
+          - 'true'
+        description: Produits refusés (livraison partielle) attendus au dépôt
       - in: query
         name: seller
         schema:
@@ -222,6 +250,13 @@ paths:
           format: uuid
         required: true
       - in: query
+        name: refused_return_pending
+        schema:
+          type: string
+          enum:
+          - 'true'
+        description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
         name: seller
         schema:
           type: string
@@ -262,6 +297,54 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdminOrder'
           description: ''
+  /api/v1/admin/orders/{public_id}/refused-return:
+    post:
+      operationId: v1_admin_orders_refused_return_create
+      description: 'DEC-91 : les produits refusés lors d''une livraison partielle
+        sont revenus au dépôt.'
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: refused_return_pending
+        schema:
+          type: string
+          enum:
+          - 'true'
+        description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
+        name: seller
+        schema:
+          type: string
+        description: Identifiant public du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      - in: query
+        name: zone
+        schema:
+          type: string
+          enum:
+          - dakar
+          - outside
+        description: Dakar ou hors Dakar
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrder'
+          description: ''
   /api/v1/admin/orders/{public_id}/transitions:
     post:
       operationId: v1_admin_orders_transitions_create
@@ -272,6 +355,13 @@ paths:
           type: string
           format: uuid
         required: true
+      - in: query
+        name: refused_return_pending
+        schema:
+          type: string
+          enum:
+          - 'true'
+        description: Produits refusés (livraison partielle) attendus au dépôt
       - in: query
         name: seller
         schema:
@@ -1156,6 +1246,13 @@ components:
           type: object
           additionalProperties: {}
           readOnly: true
+        refused_return_pending:
+          type: boolean
+          readOnly: true
+        refused_returned_at:
+          type: string
+          format: date-time
+          nullable: true
       required:
       - can_cancel
       - carrier
@@ -1166,6 +1263,7 @@ components:
       - id
       - is_partially_delivered
       - items
+      - refused_return_pending
       - seller
       - status_label
       - totals
@@ -2054,7 +2152,11 @@ components:
           type: string
           writeOnly: true
           maxLength: 128
+        accept_terms:
+          type: boolean
+          description: Case « J'accepte les conditions » (DEC-90)
       required:
+      - accept_terms
       - full_name
       - legal_status
       - password

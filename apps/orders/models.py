@@ -57,6 +57,10 @@ class Order(PublicIdModel, TimeStampedModel):
     # En-tête Idempotency-Key : une double soumission ne crée qu'une commande (testing-strategy §4).
     idempotency_key = models.UUIDField(null=True, blank=True, editable=False)
 
+    # DEC-91 : en cas de livraison partielle, les produits refusés ne reviennent en stock
+    # qu'une fois revenus au dépôt, confirmé par l'admin à cette date.
+    refused_returned_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         constraints = [
             models.CheckConstraint(
@@ -106,6 +110,11 @@ class Order(PublicIdModel, TimeStampedModel):
         items = list(self.items.all())
         recorded = [item for item in items if item.quantity_kept is not None]
         return bool(recorded) and any(item.quantity_kept < item.quantity for item in recorded)
+
+    @property
+    def refused_return_pending(self) -> bool:
+        """Produits refusés lors d'une livraison partielle, pas encore revenus au dépôt."""
+        return self.refused_returned_at is None and self.is_partially_delivered
 
 
 class OrderItem(models.Model):

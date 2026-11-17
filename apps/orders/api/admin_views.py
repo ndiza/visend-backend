@@ -5,6 +5,7 @@ l'encaissement et les paiements passent par les écrans de livraison (étape A4b
 """
 
 from django.db import transaction
+from django.db.models import F
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import mixins, serializers, viewsets
 from rest_framework.decorators import action
@@ -17,6 +18,7 @@ from apps.logistics.models import DeliveryAttempt
 from apps.logistics.services import (
     confirm_cash_remittance,
     confirm_mobile_payment,
+    confirm_refused_return,
     record_delivery,
 )
 from apps.orders.api.serializers import SellerOrderDetailSerializer
@@ -32,8 +34,16 @@ class AdminOrderSerializer(SellerOrderDetailSerializer):
     seller = serializers.SerializerMethodField()
     carrier = serializers.SerializerMethodField()
 
+    refused_return_pending = serializers.BooleanField(read_only=True)
+
     class Meta(SellerOrderDetailSerializer.Meta):
-        fields = [*SellerOrderDetailSerializer.Meta.fields, "seller", "carrier"]
+        fields = [
+            *SellerOrderDetailSerializer.Meta.fields,
+            "seller",
+            "carrier",
+            "refused_return_pending",
+            "refused_returned_at",
+        ]
 
     def get_seller(self, order) -> dict:
         return {"id": str(order.seller.public_id), "full_name": order.seller.full_name}
@@ -71,6 +81,12 @@ class TransitionSerializer(serializers.Serializer):
         OpenApiParameter("status", str, description="Filtrer par étape"),
         OpenApiParameter("zone", str, enum=["dakar", "outside"], description="Dakar ou hors Dakar"),
         OpenApiParameter("seller", str, description="Identifiant public du vendeur"),
+        OpenApiParameter(
+            "refused_return_pending",
+            str,
+            enum=["true"],
+            description="Produits refusés (livraison partielle) attendus au dépôt",
+        ),
     ]
 )
 class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
@@ -92,6 +108,12 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
             queryset = queryset.filter(is_dakar=params["zone"] == "dakar")
         if params.get("seller"):
             queryset = queryset.filter(seller__public_id=params["seller"])
+        if params.get("refused_return_pending") == "true":
+            # DEC-91 : produits refusés attendus au dépôt.
+            queryset = queryset.filter(
+                refused_returned_at__isnull=True,
+                items__quantity_kept__lt=F("items__quantity"),
+            ).distinct()
         return queryset
 
     @extend_schema(request=TransitionSerializer, responses=AdminOrderSerializer)
@@ -168,6 +190,12 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
     @action(detail=True, methods=["post"], url_path="cash-remittance")
     def cash_remittance(self, request, public_id=None):
         return self._act(request, confirm_cash_remittance, "order.cash_remitted")
+
+    @extend_schema(request=None, responses=AdminOrderSerializer)
+    @action(detail=True, methods=["post"], url_path="refused-return")
+    def refused_return(self, request, public_id=None):
+        """DEC-91 : les produits refusés lors d'une livraison partielle sont revenus au dépôt."""
+        return self._act(request, confirm_refused_return, "order.refused_returned")
 
     @extend_schema(request=MobilePaymentSerializer, responses=AdminOrderSerializer)
     @action(detail=True, methods=["post"], url_path="mobile-payment")

@@ -7,9 +7,11 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.accounts.models import SellerProfile
+from apps.audit.models import AuditEvent
 from apps.catalog.models import Product
 from apps.commissions.models import Commission, Payout, SellerCharge
 from apps.core.working_time import add_months, add_working_hours
+from apps.inventory.models import StockMovement
 from apps.orders.models import Order
 from apps.orders.services import CustomerInfo, OrderLineRequest, create_order, transition
 
@@ -171,18 +173,79 @@ def test_dec63_the_commission_is_due_24_working_hours_after_remittance(
     assert commission.due_at == add_working_hours(remitted_at, 24)
 
 
-def test_dec43_partial_delivery_commission_only_on_kept_and_refused_back_in_stock(
-    admin_client, shipped, watch, bag
-):
+def test_dec43_partial_delivery_commission_only_on_kept_products(admin_client, shipped, watch, bag):
     order = shipped([(watch, 2), (bag, 1)])
     assert (_stock(watch), _stock(bag)) == (8, 9)
 
     body = _deliver(admin_client, order, [(watch, 2), (bag, 0)], amount=30_000).json()
 
     assert body["is_partially_delivered"] is True
-    assert (_stock(watch), _stock(bag)) == (8, 10)  # le sac refusé revient
     admin_client.post(f"{ORDERS}/{order.public_id}/cash-remittance")
     assert Commission.objects.get(order=order).amount_xof == 6_000  # pas de commission sur le sac
+
+
+# --- Produits refusés lors d'une livraison partielle (DEC-91)
+
+
+def _refused_return(client, order):
+    return client.post(f"{ORDERS}/{order.public_id}/refused-return")
+
+
+def test_dec91_refused_products_stay_out_of_stock_until_back_at_the_depot(
+    admin_client, shipped, watch, bag
+):
+    order = shipped([(watch, 2), (bag, 1)])
+    body = _deliver(admin_client, order, [(watch, 2), (bag, 0)], amount=30_000).json()
+
+    # Le sac est encore chez le livreur : un autre vendeur ne doit pas pouvoir le commander.
+    assert (_stock(watch), _stock(bag)) == (8, 9)
+    assert body["refused_return_pending"] is True
+    pending = admin_client.get(f"{ORDERS}?refused_return_pending=true").json()["results"]
+    assert [o["id"] for o in pending] == [str(order.public_id)]
+
+    response = _refused_return(admin_client, order)
+
+    assert response.status_code == 200
+    assert response.json()["refused_return_pending"] is False
+    assert response.json()["refused_returned_at"] is not None
+    assert (_stock(watch), _stock(bag)) == (8, 10)  # seul le sac refusé revient
+    movement = StockMovement.objects.get(order=order, reason=StockMovement.Reason.RETURN)
+    assert (movement.product_id, movement.delta) == (bag.pk, 1)
+    assert AuditEvent.objects.filter(action="order.refused_returned").count() == 1
+    assert admin_client.get(f"{ORDERS}?refused_return_pending=true").json()["results"] == []
+
+
+def test_dec91_the_return_cannot_be_recorded_twice(admin_client, shipped, watch, bag):
+    order = shipped([(watch, 1), (bag, 1)])
+    _deliver(admin_client, order, [(watch, 1), (bag, 0)], amount=15_000)
+    _refused_return(admin_client, order)
+
+    again = _refused_return(admin_client, order)
+
+    assert again.json()["error"]["code"] == "refused_already_returned"
+    assert _stock(bag) == 10  # pas de double remise en stock
+
+
+def test_dec91_needs_refused_products(admin_client, shipped, watch):
+    full = shipped([(watch, 1)])
+    _deliver(admin_client, full, [(watch, 1)], amount=15_000)
+    not_delivered = shipped([(watch, 1)])
+
+    for order in (full, not_delivered):
+        response = _refused_return(admin_client, order)
+        assert response.json()["error"]["code"] == "no_refused_items"
+    assert _stock(watch) == 8
+
+
+def test_dec91_a_seller_cannot_confirm_the_return(
+    seller_client, seller, admin_client, shipped, watch, bag
+):
+    order = shipped([(watch, 1), (bag, 1)])
+    _deliver(admin_client, order, [(watch, 1), (bag, 0)], amount=15_000)
+
+    # Même le vendeur de la commande : l'action est réservée à l'admin.
+    assert _refused_return(seller_client(seller), order).status_code == 403
+    assert _stock(bag) == 9
 
 
 def test_every_product_needs_a_kept_quantity(admin_client, shipped, watch, bag):
