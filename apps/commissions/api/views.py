@@ -7,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.models import SellerProfile
 from apps.audit.services import record
 from apps.commissions.models import Commission, Payout
 from apps.commissions.services import (
@@ -44,14 +45,52 @@ class CommissionSerializer(serializers.ModelSerializer):
             "due_at",
             "status",
             "payout_id",
+            "order",
+            "lines",
         ]
 
+    order = serializers.SerializerMethodField()
+    lines = serializers.SerializerMethodField()
+
     def get_seller(self, c) -> dict:
-        return {"id": str(c.seller.public_id), "full_name": c.seller.full_name}
+        """Compte de destination et titulaire (SC-38) ; gelé si le vendeur est suspendu (DEC-80)."""
+        s = c.seller
+        return {
+            "id": str(s.public_id),
+            "full_name": s.full_name,
+            "frozen": s.status == SellerProfile.Status.SUSPENDED,
+            "payout": {
+                "wallet": s.payout_wallet,
+                "phone": s.payout_phone,
+                "account_name": s.payout_account_name,
+            },
+        }
+
+    def get_order(self, c) -> dict:
+        return {
+            "customer_name": c.order.customer_name,
+            "city": c.order.delivery_city.name,
+            "created_at": c.order.created_at,
+        }
+
+    def get_lines(self, c) -> list[dict]:
+        """Commission par exemplaire gardé (DEC-45)."""
+        return [
+            {
+                "product_name": i.product.name,
+                "quantity_kept": i.quantity_kept or 0,
+                "unit_commission_xof": i.unit_commission_xof,
+                "commission_xof": i.unit_commission_xof * (i.quantity_kept or 0),
+            }
+            for i in c.order.items.all()
+            if i.quantity_kept
+        ]
 
 
 class PayoutSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(source="idempotency_key", read_only=True)
+    seller = serializers.SerializerMethodField()
+    commissions_count = serializers.IntegerField(source="commissions.count", read_only=True)
 
     class Meta:
         model = Payout
@@ -65,7 +104,16 @@ class PayoutSerializer(serializers.ModelSerializer):
             "status",
             "created_at",
             "completed_at",
+            "seller",
+            "commissions_count",
         ]
+
+    def get_seller(self, p) -> dict:
+        return {
+            "id": str(p.seller.public_id),
+            "full_name": p.seller.full_name,
+            "account_name": p.seller.payout_account_name,
+        }
 
 
 # --- Admin
@@ -79,8 +127,10 @@ class AdminCommissionViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     serializer_class = CommissionSerializer
 
     def get_queryset(self):
-        queryset = Commission.objects.select_related("order", "seller", "payout").order_by(
-            "due_at", "id"
+        queryset = (
+            Commission.objects.select_related("order__delivery_city", "seller", "payout")
+            .prefetch_related("order__items__product")
+            .order_by("due_at", "id")
         )
         wanted = self.request.query_params.get("status")
         return queryset.filter(status=wanted) if wanted else queryset
@@ -101,7 +151,11 @@ class AdminPayoutViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     serializer_class = PayoutSerializer
     lookup_field = "idempotency_key"
     lookup_value_converter = "uuid"
-    queryset = Payout.objects.order_by("-created_at", "-id")
+
+    def get_queryset(self):
+        queryset = Payout.objects.select_related("seller").order_by("-created_at", "-id")
+        wanted = self.request.query_params.get("status")
+        return queryset.filter(status=wanted) if wanted else queryset
 
     @extend_schema(request=PayoutCreateSerializer, responses={201: PayoutSerializer})
     def create(self, request):
@@ -161,7 +215,8 @@ class SellerCommissionViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             return Commission.objects.none()
         return (
             Commission.objects.filter(seller=self.request.user.seller_profile)
-            .select_related("order", "seller", "payout")
+            .select_related("order__delivery_city", "seller", "payout")
+            .prefetch_related("order__items__product")
             .order_by("-created_at", "-id")
         )
 
@@ -197,4 +252,20 @@ class SellerCommissionSummaryView(APIView):
                 "next_due_at": pending.aggregate(nxt=Min("due_at"))["nxt"],
                 "outstanding_charges_xof": outstanding_charges_xof(seller),
             }
+        )
+
+
+class SellerPayoutViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
+    """SC-17 : historique des versements du vendeur (date, montant, compte)."""
+
+    permission_classes = [IsSeller]
+    serializer_class = PayoutSerializer
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return Payout.objects.none()
+        return (
+            Payout.objects.filter(seller=self.request.user.seller_profile)
+            .select_related("seller")
+            .order_by("-created_at", "-id")
         )

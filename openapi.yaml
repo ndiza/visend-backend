@@ -1511,6 +1511,34 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedSellerOrderCountsList'
           description: ''
+  /api/v1/seller/payouts:
+    get:
+      operationId: v1_seller_payouts_list
+      description: 'SC-17 : historique des versements du vendeur (date, montant, compte).'
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPayoutList'
+          description: ''
   /api/v1/seller/products:
     get:
       operationId: v1_seller_products_list
@@ -1896,6 +1924,8 @@ components:
         seller:
           type: object
           additionalProperties: {}
+          description: Compte de destination et titulaire (SC-38) ; gelé si le vendeur
+            est suspendu (DEC-80).
           readOnly: true
         amount_xof:
           type: integer
@@ -1920,11 +1950,24 @@ components:
           format: uuid
           readOnly: true
           nullable: true
+        order:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        lines:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          description: Commission par exemplaire gardé (DEC-45).
+          readOnly: true
       required:
       - amount_xof
       - due_at
       - id
+      - lines
       - net_xof
+      - order
       - order_id
       - payout_id
       - seller
@@ -2521,13 +2564,22 @@ components:
           type: string
           format: date-time
           nullable: true
+        seller:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        commissions_count:
+          type: integer
+          readOnly: true
       required:
       - amount_xof
+      - commissions_count
       - created_at
       - id
       - payout_phone
       - payout_wallet
       - provider
+      - seller
     PayoutCreate:
       type: object
       properties:

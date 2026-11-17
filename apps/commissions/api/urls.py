@@ -6,12 +6,14 @@ from apps.commissions.api.views import (
     AdminPayoutViewSet,
     SellerCommissionSummaryView,
     SellerCommissionViewSet,
+    SellerPayoutViewSet,
 )
 
 router = SimpleRouter(trailing_slash=False, use_regex_path=False)
 router.register("admin/commissions", AdminCommissionViewSet, basename="admin-commission")
 router.register("admin/payouts", AdminPayoutViewSet, basename="admin-payout")
 router.register("seller/commissions", SellerCommissionViewSet, basename="seller-commission")
+router.register("seller/payouts", SellerPayoutViewSet, basename="seller-payout")
 
 urlpatterns = [
     path(
