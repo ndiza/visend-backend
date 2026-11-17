@@ -37,10 +37,30 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedCommissionList'
           description: ''
+  /api/v1/admin/dashboard:
+    get:
+      operationId: v1_admin_dashboard_retrieve
+      description: Files de travail du jour, chacune avec son compteur (SC-30).
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminWorkQueues'
+          description: ''
   /api/v1/admin/orders:
     get:
       operationId: v1_admin_orders_list
       parameters:
+      - in: query
+        name: carrier
+        schema:
+          type: string
+        description: Nom du livreur ou du transporteur
       - name: page
         required: false
         in: query
@@ -60,6 +80,11 @@ paths:
           enum:
           - 'true'
         description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Client (nom, bout de téléphone) ou vendeur
       - in: query
         name: seller
         schema:
@@ -93,6 +118,11 @@ paths:
     get:
       operationId: v1_admin_orders_retrieve
       parameters:
+      - in: query
+        name: carrier
+        schema:
+          type: string
+        description: Nom du livreur ou du transporteur
       - in: path
         name: public_id
         schema:
@@ -106,6 +136,11 @@ paths:
           enum:
           - 'true'
         description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Client (nom, bout de téléphone) ou vendeur
       - in: query
         name: seller
         schema:
@@ -139,6 +174,11 @@ paths:
     post:
       operationId: v1_admin_orders_cash_remittance_create
       parameters:
+      - in: query
+        name: carrier
+        schema:
+          type: string
+        description: Nom du livreur ou du transporteur
       - in: path
         name: public_id
         schema:
@@ -152,6 +192,11 @@ paths:
           enum:
           - 'true'
         description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Client (nom, bout de téléphone) ou vendeur
       - in: query
         name: seller
         schema:
@@ -185,6 +230,11 @@ paths:
     post:
       operationId: v1_admin_orders_delivery_create
       parameters:
+      - in: query
+        name: carrier
+        schema:
+          type: string
+        description: Nom du livreur ou du transporteur
       - in: path
         name: public_id
         schema:
@@ -198,6 +248,11 @@ paths:
           enum:
           - 'true'
         description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Client (nom, bout de téléphone) ou vendeur
       - in: query
         name: seller
         schema:
@@ -239,10 +294,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdminOrder'
           description: ''
-  /api/v1/admin/orders/{public_id}/mobile-payment:
+  /api/v1/admin/orders/{public_id}/delivery-quote:
     post:
-      operationId: v1_admin_orders_mobile_payment_create
+      operationId: v1_admin_orders_delivery_quote_create
+      description: Montant à encaisser selon les produits gardés, avant la saisie
+        (ne modifie rien).
       parameters:
+      - in: query
+        name: carrier
+        schema:
+          type: string
+        description: Nom du livreur ou du transporteur
       - in: path
         name: public_id
         schema:
@@ -256,6 +318,149 @@ paths:
           enum:
           - 'true'
         description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Client (nom, bout de téléphone) ou vendeur
+      - in: query
+        name: seller
+        schema:
+          type: string
+        description: Identifiant public du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      - in: query
+        name: zone
+        schema:
+          type: string
+          enum:
+          - dakar
+          - outside
+        description: Dakar ou hors Dakar
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeptInput'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/KeptInput'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/KeptInput'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryQuote'
+          description: ''
+  /api/v1/admin/orders/{public_id}/journal:
+    get:
+      operationId: v1_admin_orders_journal_list
+      description: Historique des actions, avec auteur, date, montants et quantités
+        (DEC-97).
+      parameters:
+      - in: query
+        name: carrier
+        schema:
+          type: string
+        description: Nom du livreur ou du transporteur
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: refused_return_pending
+        schema:
+          type: string
+          enum:
+          - 'true'
+        description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Client (nom, bout de téléphone) ou vendeur
+      - in: query
+        name: seller
+        schema:
+          type: string
+        description: Identifiant public du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      - in: query
+        name: zone
+        schema:
+          type: string
+          enum:
+          - dakar
+          - outside
+        description: Dakar ou hors Dakar
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedJournalEntryList'
+          description: ''
+  /api/v1/admin/orders/{public_id}/mobile-payment:
+    post:
+      operationId: v1_admin_orders_mobile_payment_create
+      parameters:
+      - in: query
+        name: carrier
+        schema:
+          type: string
+        description: Nom du livreur ou du transporteur
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: refused_return_pending
+        schema:
+          type: string
+          enum:
+          - 'true'
+        description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Client (nom, bout de téléphone) ou vendeur
       - in: query
         name: seller
         schema:
@@ -303,6 +508,11 @@ paths:
       description: 'DEC-91 : les produits refusés lors d''une livraison partielle
         sont revenus au dépôt.'
       parameters:
+      - in: query
+        name: carrier
+        schema:
+          type: string
+        description: Nom du livreur ou du transporteur
       - in: path
         name: public_id
         schema:
@@ -316,6 +526,11 @@ paths:
           enum:
           - 'true'
         description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Client (nom, bout de téléphone) ou vendeur
       - in: query
         name: seller
         schema:
@@ -349,6 +564,11 @@ paths:
     post:
       operationId: v1_admin_orders_transitions_create
       parameters:
+      - in: query
+        name: carrier
+        schema:
+          type: string
+        description: Nom du livreur ou du transporteur
       - in: path
         name: public_id
         schema:
@@ -362,6 +582,11 @@ paths:
           enum:
           - 'true'
         description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Client (nom, bout de téléphone) ou vendeur
       - in: query
         name: seller
         schema:
@@ -534,6 +759,11 @@ paths:
         schema:
           type: integer
       - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou bout de téléphone du vendeur
+      - in: query
         name: status
         schema:
           type: string
@@ -560,6 +790,11 @@ paths:
           format: uuid
         required: true
       - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou bout de téléphone du vendeur
+      - in: query
         name: status
         schema:
           type: string
@@ -585,6 +820,11 @@ paths:
           type: string
           format: uuid
         required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou bout de téléphone du vendeur
       - in: query
         name: status
         schema:
@@ -614,6 +854,11 @@ paths:
           format: uuid
         required: true
       - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou bout de téléphone du vendeur
+      - in: query
         name: status
         schema:
           type: string
@@ -630,6 +875,51 @@ paths:
                 type: string
                 format: binary
           description: ''
+  /api/v1/admin/sellers/{public_id}/journal:
+    get:
+      operationId: v1_admin_sellers_journal_list
+      description: Historique des décisions sur ce vendeur et des consultations de
+        sa CNI (DEC-97).
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou bout de téléphone du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par statut
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedJournalEntryList'
+          description: ''
   /api/v1/admin/sellers/{public_id}/reactivate:
     post:
       operationId: v1_admin_sellers_reactivate_create
@@ -640,6 +930,11 @@ paths:
           type: string
           format: uuid
         required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou bout de téléphone du vendeur
       - in: query
         name: status
         schema:
@@ -666,6 +961,11 @@ paths:
           type: string
           format: uuid
         required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou bout de téléphone du vendeur
       - in: query
         name: status
         schema:
@@ -705,6 +1005,11 @@ paths:
           format: uuid
         required: true
       - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou bout de téléphone du vendeur
+      - in: query
         name: status
         schema:
           type: string
@@ -731,6 +1036,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AdminSellerDetail'
+          description: ''
+  /api/v1/admin/settings/receiving-accounts:
+    get:
+      operationId: v1_admin_settings_receiving_accounts_retrieve
+      description: 'Numéros Wave / Orange Money de VISEND : réglage modifiable par
+        l''admin (DEC-96).'
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceivingAccounts'
+          description: ''
+    put:
+      operationId: v1_admin_settings_receiving_accounts_update
+      description: 'Numéros Wave / Orange Money de VISEND : réglage modifiable par
+        l''admin (DEC-96).'
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceivingAccounts'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ReceivingAccounts'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReceivingAccounts'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceivingAccounts'
           description: ''
   /api/v1/auth/csrf:
     get:
@@ -1364,9 +1712,23 @@ components:
           type: string
           format: date-time
           nullable: true
+        cash:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          description: 'Dans Dakar : espèces encaissées et remise (DEC-46). En retard
+            après 24 h (DEC-47).'
+          readOnly: true
+        payments:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
       required:
       - can_cancel
       - carrier
+      - cash
       - commission
       - created_at
       - customer
@@ -1375,6 +1737,7 @@ components:
       - id
       - is_partially_delivered
       - items
+      - payments
       - refused_return_pending
       - seller
       - status_label
@@ -1473,6 +1836,37 @@ components:
       - phone_verified
       - refusals
       - subscription
+    AdminWorkQueues:
+      type: object
+      properties:
+        sellers_to_review:
+          type: integer
+        orders_to_confirm:
+          type: integer
+        orders_to_prepare:
+          type: integer
+        orders_to_ship:
+          type: integer
+        orders_shipping:
+          type: integer
+        cash_to_confirm:
+          type: integer
+        cash_overdue:
+          type: integer
+        payments_pending:
+          type: integer
+        refused_returns_pending:
+          type: integer
+      required:
+      - cash_overdue
+      - cash_to_confirm
+      - orders_shipping
+      - orders_to_confirm
+      - orders_to_prepare
+      - orders_to_ship
+      - payments_pending
+      - refused_returns_pending
+      - sellers_to_review
     CarrierKindEnum:
       enum:
       - visend_courier
@@ -1623,6 +2017,60 @@ components:
       required:
       - id
       - name
+    DeliveryQuote:
+      type: object
+      properties:
+        products_xof:
+          type: integer
+        transport_xof:
+          type: integer
+        to_collect_xof:
+          type: integer
+        commission_xof:
+          type: integer
+        nothing_kept:
+          type: boolean
+      required:
+      - commission_xof
+      - nothing_kept
+      - products_xof
+      - to_collect_xof
+      - transport_xof
+    JournalEntry:
+      type: object
+      description: Une ligne de l'historique (DEC-97).
+      properties:
+        action:
+          type: string
+        label:
+          type: string
+        actor:
+          type: string
+        at:
+          type: string
+          format: date-time
+        before:
+          type: object
+          additionalProperties: {}
+        after:
+          type: object
+          additionalProperties: {}
+      required:
+      - action
+      - actor
+      - after
+      - at
+      - before
+      - label
+    KeptInput:
+      type: object
+      properties:
+        kept:
+          type: array
+          items:
+            $ref: '#/components/schemas/KeptLine'
+      required:
+      - kept
     KeptLine:
       type: object
       properties:
@@ -1916,6 +2364,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Commission'
+    PaginatedJournalEntryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/JournalEntry'
     PaginatedPayoutList:
       type: object
       required:
@@ -2102,6 +2573,23 @@ components:
           maxLength: 500
       required:
       - reason
+    ReceivingAccounts:
+      type: object
+      properties:
+        wave_number:
+          type: string
+          maxLength: 30
+        orange_money_number:
+          type: string
+          maxLength: 30
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - orange_money_number
+      - updated_at
+      - wave_number
     RenewalReminderEnum:
       enum:
       - soon

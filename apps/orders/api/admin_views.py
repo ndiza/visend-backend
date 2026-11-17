@@ -4,13 +4,18 @@ Ici : confirmer, préparer, expédier (choix du livreur ou du transporteur), ann
 l'encaissement et les paiements passent par les écrans de livraison (étape A4b).
 """
 
+from datetime import timedelta
+
 from django.db import transaction
-from django.db.models import F
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from django.db.models import F, Q
+from django.utils import timezone
+from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import mixins, serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from apps.audit.api import JournalEntrySerializer
+from apps.audit.selectors import journal_for
 from apps.audit.services import record
 from apps.core.exceptions import error_response
 from apps.core.permissions import IsAdminRole
@@ -19,6 +24,7 @@ from apps.logistics.services import (
     confirm_cash_remittance,
     confirm_mobile_payment,
     confirm_refused_return,
+    delivery_quote,
     record_delivery,
 )
 from apps.orders.api.serializers import SellerOrderDetailSerializer
@@ -27,7 +33,41 @@ from apps.orders.models import Order
 from apps.orders.services import OrderError, cancel_order_by_admin, transition
 
 S = Order.Status
+CASH_REMITTANCE_DELAY = timedelta(hours=24)  # DEC-47 : remise sous 24 h après l'encaissement
 ADMIN_STEPS = {S.CONFIRMED, S.PREPARING, S.SHIPPING, S.CANCELLED, S.RETURNED}
+
+
+def _money_and_stock_details(action_name: str, order) -> dict:
+    """DEC-97 : montant, référence et quantités de chaque action sur l'argent ou le stock."""
+    order.refresh_from_db()
+    items = list(order.items.select_related("product"))
+    if action_name == "order.delivery_recorded":
+        last = order.delivery_attempts.order_by("-created_at").first()
+        details = {"outcome": last.outcome if last else ""}
+        if all(i.quantity_kept is not None for i in items):
+            details["kept"] = {i.product.name: i.quantity_kept for i in items}
+        remittance = getattr(order, "cash_remittance", None)
+        if remittance is not None:
+            details["amount_collected_xof"] = remittance.amount_collected_xof
+        return details
+    if action_name == "order.cash_remitted":
+        return {"amount_xof": order.cash_remittance.amount_collected_xof}
+    if action_name == "order.mobile_payment_confirmed":
+        payment = order.mobile_payments.order_by("-created_at").first()
+        return {
+            "amount_xof": payment.amount_xof,
+            "provider": payment.provider,
+            "reference": payment.provider_reference,
+        }
+    if action_name == "order.refused_returned":
+        return {
+            "returned": {
+                i.product.name: i.quantity - i.quantity_kept
+                for i in items
+                if i.quantity_kept is not None and i.quantity > i.quantity_kept
+            }
+        }
+    return {}
 
 
 class AdminOrderSerializer(SellerOrderDetailSerializer):
@@ -35,6 +75,8 @@ class AdminOrderSerializer(SellerOrderDetailSerializer):
     carrier = serializers.SerializerMethodField()
 
     refused_return_pending = serializers.BooleanField(read_only=True)
+    cash = serializers.SerializerMethodField()
+    payments = serializers.SerializerMethodField()
 
     class Meta(SellerOrderDetailSerializer.Meta):
         fields = [
@@ -43,6 +85,8 @@ class AdminOrderSerializer(SellerOrderDetailSerializer):
             "carrier",
             "refused_return_pending",
             "refused_returned_at",
+            "cash",
+            "payments",
         ]
 
     def get_seller(self, order) -> dict:
@@ -50,6 +94,33 @@ class AdminOrderSerializer(SellerOrderDetailSerializer):
 
     def get_carrier(self, order) -> dict:
         return {"kind": order.carrier_kind, "name": order.carrier_name}
+
+    def get_cash(self, order) -> dict | None:
+        """Dans Dakar : espèces encaissées et remise (DEC-46). En retard après 24 h (DEC-47)."""
+        remittance = getattr(order, "cash_remittance", None)
+        if remittance is None:
+            return None
+        overdue = (
+            remittance.remitted_at is None
+            and timezone.now() - remittance.collected_at > CASH_REMITTANCE_DELAY
+        )
+        return {
+            "amount_xof": remittance.amount_collected_xof,
+            "collected_at": remittance.collected_at,
+            "remitted_at": remittance.remitted_at,
+            "overdue": overdue,
+        }
+
+    def get_payments(self, order) -> list[dict]:
+        return [
+            {
+                "amount_xof": p.amount_xof,
+                "provider": p.provider,
+                "reference": p.provider_reference,
+                "confirmed_at": p.confirmed_at,
+            }
+            for p in order.mobile_payments.order_by("created_at")
+        ]
 
 
 class KeptLineSerializer(serializers.Serializer):
@@ -81,6 +152,8 @@ class TransitionSerializer(serializers.Serializer):
         OpenApiParameter("status", str, description="Filtrer par étape"),
         OpenApiParameter("zone", str, enum=["dakar", "outside"], description="Dakar ou hors Dakar"),
         OpenApiParameter("seller", str, description="Identifiant public du vendeur"),
+        OpenApiParameter("carrier", str, description="Nom du livreur ou du transporteur"),
+        OpenApiParameter("search", str, description="Client (nom, bout de téléphone) ou vendeur"),
         OpenApiParameter(
             "refused_return_pending",
             str,
@@ -97,7 +170,7 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
 
     def get_queryset(self):
         queryset = (
-            Order.objects.select_related("seller", "delivery_city")
+            Order.objects.select_related("seller", "delivery_city", "cash_remittance")
             .prefetch_related("items__product", "status_events")
             .order_by("created_at", "id")  # file de travail : les plus anciennes d'abord
         )
@@ -108,6 +181,15 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
             queryset = queryset.filter(is_dakar=params["zone"] == "dakar")
         if params.get("seller"):
             queryset = queryset.filter(seller__public_id=params["seller"])
+        if params.get("carrier"):
+            queryset = queryset.filter(carrier_name=params["carrier"])
+        search = params.get("search", "").strip()
+        if search:
+            digits = "".join(c for c in search if c.isdigit())
+            match = Q(customer_name__icontains=search) | Q(seller__full_name__icontains=search)
+            if len(digits) >= 4:
+                match |= Q(customer_phone__contains=digits)
+            queryset = queryset.filter(match)
         if params.get("refused_return_pending") == "true":
             # DEC-91 : produits refusés attendus au dépôt.
             queryset = queryset.filter(
@@ -162,9 +244,8 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
         try:
             with transaction.atomic():
                 order = func(order, admin=request.user, **kwargs)
-                record(
-                    request.user, action_name, order, before=before, after={"status": order.status}
-                )
+                after = {"status": order.status, **_money_and_stock_details(action_name, order)}
+                record(request.user, action_name, order, before=before, after=after)
         except OrderError as exc:
             return _order_error(request, exc)
         order.refresh_from_db()
@@ -190,6 +271,38 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
     @action(detail=True, methods=["post"], url_path="cash-remittance")
     def cash_remittance(self, request, public_id=None):
         return self._act(request, confirm_cash_remittance, "order.cash_remitted")
+
+    @extend_schema(
+        request=inline_serializer("KeptInput", {"kept": KeptLineSerializer(many=True)}),
+        responses=inline_serializer(
+            "DeliveryQuote",
+            {
+                "products_xof": serializers.IntegerField(),
+                "transport_xof": serializers.IntegerField(),
+                "to_collect_xof": serializers.IntegerField(),
+                "commission_xof": serializers.IntegerField(),
+                "nothing_kept": serializers.BooleanField(),
+            },
+        ),
+    )
+    @action(detail=True, methods=["post"], url_path="delivery-quote")
+    def delivery_quote(self, request, public_id=None):
+        """Montant à encaisser selon les produits gardés, avant la saisie (ne modifie rien)."""
+        payload = KeptLineSerializer(data=request.data.get("kept", []), many=True)
+        payload.is_valid(raise_exception=True)
+        try:
+            quote = delivery_quote(
+                self.get_object(), {k["product_id"]: k["quantity"] for k in payload.validated_data}
+            )
+        except OrderError as exc:
+            return _order_error(request, exc)
+        return Response(quote)
+
+    @extend_schema(responses=JournalEntrySerializer(many=True))
+    @action(detail=True, methods=["get"])
+    def journal(self, request, public_id=None):
+        """Historique des actions, avec auteur, date, montants et quantités (DEC-97)."""
+        return Response(JournalEntrySerializer(journal_for(self.get_object()), many=True).data)
 
     @extend_schema(request=None, responses=AdminOrderSerializer)
     @action(detail=True, methods=["post"], url_path="refused-return")

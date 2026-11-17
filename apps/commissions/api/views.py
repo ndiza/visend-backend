@@ -131,7 +131,10 @@ class AdminPayoutViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         except CommissionError as exc:
             return _error(request, exc)
         record(
-            request.user, "payout.succeeded", payout, after={"reference": payout.provider_reference}
+            request.user,
+            "payout.succeeded",
+            payout,
+            after={"amount_xof": payout.amount_xof, "reference": payout.provider_reference},
         )
         return Response(PayoutSerializer(payout).data)
 

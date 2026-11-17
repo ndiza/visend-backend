@@ -1,5 +1,7 @@
+from django.urls import path
 from rest_framework.routers import SimpleRouter
 
+from apps.orders.api.admin_home import AdminDashboardView, ReceivingAccountsView
 from apps.orders.api.admin_views import AdminOrderViewSet
 from apps.orders.api.views import SellerOrderViewSet
 
@@ -7,4 +9,12 @@ router = SimpleRouter(trailing_slash=False, use_regex_path=False)
 router.register("seller/orders", SellerOrderViewSet, basename="seller-order")
 router.register("admin/orders", AdminOrderViewSet, basename="admin-order")
 
-urlpatterns = router.urls
+urlpatterns = [
+    *router.urls,
+    path("admin/dashboard", AdminDashboardView.as_view(), name="admin-dashboard"),
+    path(
+        "admin/settings/receiving-accounts",
+        ReceivingAccountsView.as_view(),
+        name="admin-receiving-accounts",
+    ),
+]

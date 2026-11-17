@@ -3,6 +3,7 @@
 import mimetypes
 from pathlib import PurePosixPath
 
+from django.db.models import Q
 from django.http import FileResponse, Http404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import mixins, serializers, viewsets
@@ -17,6 +18,8 @@ from apps.accounts.services import (
     reject_seller,
     suspend_seller,
 )
+from apps.audit.api import JournalEntrySerializer
+from apps.audit.selectors import journal_for
 from apps.audit.services import record
 from apps.core.exceptions import error_response
 from apps.core.permissions import IsAdminRole
@@ -82,7 +85,12 @@ class ReasonSerializer(serializers.Serializer):
     reason = serializers.CharField(max_length=500)
 
 
-@extend_schema(parameters=[OpenApiParameter("status", str, description="Filtrer par statut")])
+@extend_schema(
+    parameters=[
+        OpenApiParameter("status", str, description="Filtrer par statut"),
+        OpenApiParameter("search", str, description="Nom ou bout de téléphone du vendeur"),
+    ]
+)
 class AdminSellerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     permission_classes = [IsAdminRole]
     lookup_field = "public_id"
@@ -91,7 +99,16 @@ class AdminSellerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, views
     def get_queryset(self):
         queryset = SellerProfile.objects.order_by("-created_at", "-id")
         wanted = self.request.query_params.get("status")
-        return queryset.filter(status=wanted) if wanted else queryset
+        if wanted:
+            queryset = queryset.filter(status=wanted)
+        search = self.request.query_params.get("search", "").strip()
+        if search:
+            digits = "".join(c for c in search if c.isdigit())
+            match = Q(full_name__icontains=search)
+            if len(digits) >= 4:
+                match |= Q(phone__contains=digits)
+            queryset = queryset.filter(match)
+        return queryset
 
     def get_serializer_class(self):
         return AdminSellerDetailSerializer if self.action != "list" else AdminSellerSerializer
@@ -126,6 +143,12 @@ class AdminSellerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, views
     @action(detail=True, methods=["post"])
     def reactivate(self, request, public_id=None):
         return self._run(request, reactivate_seller)
+
+    @extend_schema(responses=JournalEntrySerializer(many=True))
+    @action(detail=True, methods=["get"])
+    def journal(self, request, public_id=None):
+        """Historique des décisions sur ce vendeur et des consultations de sa CNI (DEC-97)."""
+        return Response(JournalEntrySerializer(journal_for(self.get_object()), many=True).data)
 
     @extend_schema(responses={(200, "image/*"): bytes})
     @action(detail=True, methods=["get"], url_path="id-document")

@@ -79,7 +79,8 @@ def record_delivery(
         return transition(order, S.DELIVERY_FAILED, actor=admin)
 
 
-def _record_kept_items(order: Order, admin, kept: dict[UUID, int]) -> None:
+def _checked_kept(order: Order, kept: dict[UUID, int]) -> dict:
+    """Une quantité gardée par produit, entre 0 et la quantité commandée."""
     items = {i.product.public_id: i for i in order.items.select_related("product")}
     if set(kept) != set(items):
         raise OrderError(
@@ -87,16 +88,40 @@ def _record_kept_items(order: Order, admin, kept: dict[UUID, int]) -> None:
             "Indiquez la quantité gardée pour chaque produit.",
             {"products": [str(p) for p in items]},
         )
+    for public_id, quantity in kept.items():
+        if not 0 <= quantity <= items[public_id].quantity:
+            raise OrderError(
+                "invalid_kept_quantity",
+                "Quantité gardée impossible.",
+                {"product": str(public_id), "ordered": items[public_id].quantity},
+            )
+    return items
+
+
+def delivery_quote(order: Order, kept: dict[UUID, int]) -> dict:
+    """Montant à encaisser pour ces quantités gardées, avant toute saisie (SC-35, SC-36).
+
+    Mêmes calculs que la saisie : produits gardés (DEC-43) + transport de la commande, qui vaut
+    0 dans Dakar (DEC-50) et reste dû en entier hors de Dakar (DEC-51) ; commission par
+    exemplaire gardé (DEC-45). Ne modifie rien.
+    """
+    items = _checked_kept(order, kept)
+    products = sum(items[pid].unit_price_xof * qty for pid, qty in kept.items())
+    return {
+        "products_xof": products,
+        "transport_xof": order.transport_fee_xof,
+        "to_collect_xof": products + order.transport_fee_xof,
+        "commission_xof": sum(items[pid].unit_commission_xof * qty for pid, qty in kept.items()),
+        "nothing_kept": sum(kept.values()) == 0,
+    }
+
+
+def _record_kept_items(order: Order, admin, kept: dict[UUID, int]) -> None:
+    items = _checked_kept(order, kept)
     if sum(kept.values()) == 0:
         raise OrderError("nothing_kept", "Aucun produit gardé : enregistrez un refus total.")
     for public_id, quantity in kept.items():
         item = items[public_id]
-        if not 0 <= quantity <= item.quantity:
-            raise OrderError(
-                "invalid_kept_quantity",
-                "Quantité gardée impossible.",
-                {"product": str(public_id), "ordered": item.quantity},
-            )
         item.quantity_kept = quantity
         item.save(update_fields=["quantity_kept"])
     # DEC-91 : les produits refusés restent hors stock jusqu'à leur retour au dépôt.

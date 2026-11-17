@@ -147,3 +147,25 @@ class MobilePayment(TimeStampedModel):
                 name="mobile_payment_one_success_per_order",
             ),
         ]
+
+
+class ReceivingAccounts(TimeStampedModel):
+    """Numéros Wave / Orange Money de VISEND qui reçoivent les paiements hors de Dakar (DEC-96).
+
+    Réglage modifiable par l'admin, jamais écrit dans le code. Une seule ligne (pk = 1).
+    """
+
+    wave_number = models.CharField(max_length=30, blank=True)
+    orange_money_number = models.CharField(max_length=30, blank=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(id=1), name="receiving_accounts_single_row"),
+        ]
+
+    @classmethod
+    def current(cls) -> "ReceivingAccounts":
+        return cls.objects.get_or_create(pk=1)[0]
