@@ -144,6 +144,8 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "SellerStatusEnum": "apps.accounts.models.SellerProfile.Status",
         "OrderStatusEnum": "apps.orders.models.Order.Status",
+        "MediaKindEnum": "apps.catalog.models.ProductMedia.Kind",
+        "StockMovementKindEnum": [("entry", "Entrée en stock"), ("correction", "Correction")],
     },
 }
 

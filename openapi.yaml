@@ -742,6 +742,405 @@ paths:
               schema:
                 $ref: '#/components/schemas/Payout'
           description: ''
+  /api/v1/admin/products:
+    get:
+      operationId: v1_admin_products_list
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom du produit
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: draft, published, archived
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAdminProductList'
+          description: ''
+    post:
+      operationId: v1_admin_products_create
+      parameters:
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom du produit
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: draft, published, archived
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminProduct'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AdminProduct'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AdminProduct'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProduct'
+          description: ''
+  /api/v1/admin/products/{public_id}:
+    get:
+      operationId: v1_admin_products_retrieve
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom du produit
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: draft, published, archived
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProduct'
+          description: ''
+    patch:
+      operationId: v1_admin_products_partial_update
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom du produit
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: draft, published, archived
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminProduct'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminProduct'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminProduct'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProduct'
+          description: ''
+    delete:
+      operationId: v1_admin_products_destroy
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom du produit
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: draft, published, archived
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/admin/products/{public_id}/journal:
+    get:
+      operationId: v1_admin_products_journal_list
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom du produit
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: draft, published, archived
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedJournalEntryList'
+          description: ''
+  /api/v1/admin/products/{public_id}/media:
+    post:
+      operationId: v1_admin_products_media_create
+      description: 'Photo (JPG, PNG, WebP, 10 Mo) ou vidéo (MP4, 100 Mo) : DEC-40.'
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom du produit
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: draft, published, archived
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MediaInput'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MediaInput'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MediaInput'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProduct'
+          description: ''
+  /api/v1/admin/products/{public_id}/media/{media_id}:
+    get:
+      operationId: v1_admin_products_media_retrieve
+      description: 'Un média d''un produit : affichage (y compris brouillon) et suppression,
+        pour l''admin.'
+      parameters:
+      - in: path
+        name: media_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+          description: ''
+    delete:
+      operationId: v1_admin_products_media_destroy
+      description: 'Un média d''un produit : affichage (y compris brouillon) et suppression,
+        pour l''admin.'
+      parameters:
+      - in: path
+        name: media_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/admin/products/{public_id}/stock:
+    post:
+      operationId: v1_admin_products_stock_create
+      description: Entrée de marchandise ou correction de stock, avec motif obligatoire.
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom du produit
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: draft, published, archived
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StockInput'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/StockInput'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/StockInput'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProduct'
+          description: ''
+  /api/v1/admin/products/{public_id}/stock-movements:
+    get:
+      operationId: v1_admin_products_stock_movements_list
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom du produit
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: draft, published, archived
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStockMovementList'
+          description: ''
   /api/v1/admin/sellers:
     get:
       operationId: v1_admin_sellers_list
@@ -1667,6 +2066,31 @@ paths:
           description: ''
 components:
   schemas:
+    AdminMedia:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        kind:
+          $ref: '#/components/schemas/MediaKindEnum'
+        url:
+          type: string
+          readOnly: true
+        size_bytes:
+          type: integer
+          nullable: true
+          readOnly: true
+        sort_order:
+          type: integer
+          maximum: 32767
+          minimum: 0
+      required:
+      - id
+      - kind
+      - size_bytes
+      - url
     AdminOrder:
       type: object
       properties:
@@ -1778,6 +2202,73 @@ components:
       - seller
       - status_label
       - totals
+    AdminProduct:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          maxLength: 200
+        description:
+          type: string
+        price_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        commission_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        stock_available:
+          type: integer
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/AdminProductStatusEnum'
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminMedia'
+          readOnly: true
+        visible_from_level:
+          type: integer
+          nullable: true
+          description: Plus petit niveau qui voit ce produit (commission ≤ prix du
+            niveau), ou null
+          readOnly: true
+      required:
+      - commission_xof
+      - created_at
+      - description
+      - id
+      - media
+      - name
+      - price_xof
+      - stock_available
+      - updated_at
+      - visible_from_level
+    AdminProductStatusEnum:
+      enum:
+      - draft
+      - published
+      - archived
+      type: string
+      description: |-
+        * `draft` - Brouillon
+        * `published` - Publié
+        * `archived` - Archivé
     AdminSeller:
       type: object
       properties:
@@ -2137,14 +2628,6 @@ components:
       required:
       - product_id
       - quantity
-    KindEnum:
-      enum:
-      - image
-      - video
-      type: string
-      description: |-
-        * `image` - Image
-        * `video` - Vidéo
     LegalStatusEnum:
       enum:
       - individual
@@ -2184,6 +2667,25 @@ components:
       - id
       - role
       - username
+    MediaInput:
+      type: object
+      properties:
+        kind:
+          $ref: '#/components/schemas/MediaKindEnum'
+        file:
+          type: string
+          format: uri
+      required:
+      - file
+      - kind
+    MediaKindEnum:
+      enum:
+      - image
+      - video
+      type: string
+      description: |-
+        * `image` - Image
+        * `video` - Vidéo
     MobilePayment:
       type: object
       properties:
@@ -2372,6 +2874,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AdminOrder'
+    PaginatedAdminProductList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminProduct'
     PaginatedAdminSellerList:
       type: object
       required:
@@ -2533,6 +3058,75 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SellerProduct'
+    PaginatedStockMovementList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockMovement'
+    PatchedAdminProduct:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          maxLength: 200
+        description:
+          type: string
+        price_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        commission_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        stock_available:
+          type: integer
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/AdminProductStatusEnum'
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminMedia'
+          readOnly: true
+        visible_from_level:
+          type: integer
+          nullable: true
+          description: Plus petit niveau qui voit ce produit (commission ≤ prix du
+            niveau), ou null
+          readOnly: true
     Payout:
       type: object
       properties:
@@ -2636,6 +3230,20 @@ components:
           maxLength: 500
       required:
       - reason
+    ReasonEnum:
+      enum:
+      - entry
+      - correction
+      - reservation
+      - release
+      - return
+      type: string
+      description: |-
+        * `entry` - Entrée en stock
+        * `correction` - Correction
+        * `reservation` - Réservation (commande créée)
+        * `release` - Libération (annulation)
+        * `return` - Retour au dépôt
     ReceivingAccounts:
       type: object
       properties:
@@ -2724,7 +3332,7 @@ components:
           format: uuid
           readOnly: true
         kind:
-          $ref: '#/components/schemas/KindEnum'
+          $ref: '#/components/schemas/MediaKindEnum'
         download_url:
           type: string
           readOnly: true
@@ -2958,6 +3566,61 @@ components:
       - legal_status
       - password
       - phone
+    StockInput:
+      type: object
+      properties:
+        kind:
+          $ref: '#/components/schemas/StockInputKindEnum'
+        delta:
+          type: integer
+          maximum: 100000
+          minimum: -100000
+        reason:
+          type: string
+          maxLength: 255
+      required:
+      - delta
+      - kind
+      - reason
+    StockInputKindEnum:
+      enum:
+      - entry
+      - correction
+      type: string
+      description: |-
+        * `entry` - entry
+        * `correction` - correction
+    StockMovement:
+      type: object
+      properties:
+        delta:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+        reason:
+          $ref: '#/components/schemas/ReasonEnum'
+        reason_label:
+          type: string
+        note:
+          type: string
+          maxLength: 255
+        author:
+          type: string
+          readOnly: true
+        order_id:
+          type: string
+          format: uuid
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - author
+      - created_at
+      - delta
+      - reason
+      - reason_label
     SubscriptionStateEnum:
       enum:
       - none

@@ -1,0 +1,264 @@
+"""Produits et stock vus par l'admin (SC-32, SC-33). Tout changement est journalisé (DEC-97)."""
+
+import mimetypes
+from pathlib import PurePosixPath
+
+from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
+from django.db.models import Q
+from django.http import FileResponse, HttpResponse
+from django.urls import reverse
+from django.utils.encoding import escape_uri_path
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import mixins, serializers, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.audit.api import JournalEntrySerializer
+from apps.audit.selectors import journal_for
+from apps.audit.services import record
+from apps.catalog.models import Product, ProductMedia
+from apps.core.exceptions import error_response
+from apps.core.permissions import IsAdminRole
+from apps.inventory.models import StockMovement
+from apps.inventory.services import StockError, adjust_stock
+from apps.subscriptions.models import SubscriptionPlan
+
+EDITABLE = ("name", "description", "price_xof", "commission_xof", "status")
+
+
+class AdminMediaSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(source="public_id", read_only=True)
+    url = serializers.SerializerMethodField()
+    size_bytes = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProductMedia
+        fields = ["id", "kind", "url", "size_bytes", "sort_order"]
+
+    def get_url(self, media) -> str:
+        return reverse(
+            "v1:admin-product-media-file",
+            kwargs={"public_id": media.product.public_id, "media_id": media.public_id},
+        )
+
+    def get_size_bytes(self, media) -> int | None:
+        try:
+            return media.file.size
+        except (FileNotFoundError, OSError, ValueError):
+            return None
+
+
+class AdminProductSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(source="public_id", read_only=True)
+    media = AdminMediaSerializer(many=True, read_only=True)
+    visible_from_level = serializers.SerializerMethodField(
+        help_text="Plus petit niveau qui voit ce produit (commission ≤ prix du niveau), ou null"
+    )
+
+    class Meta:
+        model = Product
+        fields = [
+            "id",
+            "name",
+            "description",
+            "price_xof",
+            "commission_xof",
+            "stock_available",
+            "status",
+            "created_at",
+            "updated_at",
+            "media",
+            "visible_from_level",
+        ]
+        read_only_fields = ["stock_available", "created_at", "updated_at"]
+
+    def get_visible_from_level(self, product) -> int | None:
+        """Même règle que le catalogue vendeur (DEC-21) : commission ≤ prix du niveau."""
+        plan = (
+            SubscriptionPlan.objects.filter(is_active=True, price_xof__gte=product.commission_xof)
+            .order_by("level")
+            .first()
+        )
+        return plan.level if plan else None
+
+
+class StockInputSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(["entry", "correction"])
+    delta = serializers.IntegerField(min_value=-100_000, max_value=100_000)
+    reason = serializers.CharField(max_length=255)
+
+
+class MediaInputSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(ProductMedia.Kind.choices)
+    file = serializers.FileField()
+
+
+class StockMovementSerializer(serializers.ModelSerializer):
+    reason_label = serializers.CharField(source="get_reason_display")
+    author = serializers.SerializerMethodField()
+    order_id = serializers.UUIDField(source="order.public_id", allow_null=True, default=None)
+
+    class Meta:
+        model = StockMovement
+        fields = ["delta", "reason", "reason_label", "note", "author", "order_id", "created_at"]
+
+    def get_author(self, m) -> str:
+        if m.author is None:
+            return ""
+        profile = getattr(m.author, "seller_profile", None)
+        return profile.full_name if profile else m.author.username
+
+
+def _changes(before: Product, after: dict) -> tuple[dict, dict]:
+    old, new = {}, {}
+    for field in EDITABLE:
+        if field in after and getattr(before, field) != after[field]:
+            old[field], new[field] = getattr(before, field), after[field]
+    return old, new
+
+
+@extend_schema(
+    parameters=[
+        OpenApiParameter("search", str, description="Nom du produit"),
+        OpenApiParameter("status", str, description="draft, published, archived"),
+    ]
+)
+class AdminProductViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    permission_classes = [IsAdminRole]
+    serializer_class = AdminProductSerializer
+    lookup_field = "public_id"
+    lookup_value_converter = "uuid"
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+    http_method_names = ["get", "post", "patch", "delete"]
+
+    def get_queryset(self):
+        queryset = Product.objects.prefetch_related("media").order_by("name", "id")
+        params = self.request.query_params
+        if params.get("status"):
+            queryset = queryset.filter(status=params["status"])
+        if params.get("search", "").strip():
+            queryset = queryset.filter(Q(name__icontains=params["search"].strip()))
+        return queryset
+
+    def perform_create(self, serializer):
+        with transaction.atomic():
+            product = serializer.save()
+            record(
+                self.request.user,
+                "product.created",
+                product,
+                after={f: getattr(product, f) for f in EDITABLE},
+            )
+
+    def perform_update(self, serializer):
+        with transaction.atomic():
+            product = Product.objects.select_for_update().get(pk=serializer.instance.pk)
+            old, new = _changes(product, serializer.validated_data)
+            serializer.save()
+            if new:
+                # Prix et commission sont de l'argent : chaque changement est tracé (DEC-97).
+                record(self.request.user, "product.updated", product, before=old, after=new)
+
+    def destroy(self, request, *args, **kwargs):
+        return error_response(
+            request, 405, "not_allowed", "Un produit ne se supprime pas : archivez-le."
+        )
+
+    @extend_schema(request=StockInputSerializer, responses=AdminProductSerializer)
+    @action(detail=True, methods=["post"], url_path="stock")
+    def stock(self, request, public_id=None):
+        """Entrée de marchandise ou correction de stock, avec motif obligatoire."""
+        payload = StockInputSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            product = adjust_stock(self.get_object(), admin=request.user, **payload.validated_data)
+        except StockError as exc:
+            return error_response(request, 400, exc.code, exc.message, exc.details)
+        return Response(AdminProductSerializer(product).data)
+
+    @extend_schema(responses=StockMovementSerializer(many=True))
+    @action(detail=True, methods=["get"], url_path="stock-movements")
+    def stock_movements(self, request, public_id=None):
+        movements = (
+            self.get_object()
+            .stock_movements.select_related("author__seller_profile", "order")
+            .order_by("-created_at", "-id")[:200]
+        )
+        return Response(StockMovementSerializer(movements, many=True).data)
+
+    @extend_schema(responses=JournalEntrySerializer(many=True))
+    @action(detail=True, methods=["get"])
+    def journal(self, request, public_id=None):
+        return Response(JournalEntrySerializer(journal_for(self.get_object()), many=True).data)
+
+    @extend_schema(request=MediaInputSerializer, responses=AdminProductSerializer)
+    @action(detail=True, methods=["post"], url_path="media")
+    def add_media(self, request, public_id=None):
+        """Photo (JPG, PNG, WebP, 10 Mo) ou vidéo (MP4, 100 Mo) : DEC-40."""
+        product = self.get_object()
+        payload = MediaInputSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        media = ProductMedia(
+            product=product,
+            kind=payload.validated_data["kind"],
+            file=payload.validated_data["file"],
+            sort_order=product.media.count(),
+        )
+        try:
+            media.full_clean(exclude=["public_id"])
+        except DjangoValidationError as exc:
+            messages = exc.message_dict.get("file") or exc.messages
+            return error_response(request, 400, "invalid_media", messages[0])
+        with transaction.atomic():
+            media.save()
+            record(request.user, "product.media_added", product, after={"kind": media.kind})
+        product.refresh_from_db()
+        return Response(AdminProductSerializer(product).data, status=status.HTTP_201_CREATED)
+
+
+class AdminMediaView(APIView):
+    """Un média d'un produit : affichage (y compris brouillon) et suppression, pour l'admin."""
+
+    permission_classes = [IsAdminRole]
+
+    def _media(self, public_id, media_id):
+        return (
+            ProductMedia.objects.select_related("product")
+            .filter(product__public_id=public_id, public_id=media_id)
+            .first()
+        )
+
+    @extend_schema(responses={(200, "application/octet-stream"): bytes})
+    def get(self, request, public_id, media_id):
+        media = self._media(public_id, media_id)
+        if media is None:
+            return error_response(request, 404, "not_found", "Média introuvable.")
+        filename = PurePosixPath(media.file.name).name
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        if settings.DEBUG:
+            return FileResponse(media.file.open("rb"), content_type=content_type)
+        response = HttpResponse(content_type=content_type)
+        response["X-Accel-Redirect"] = f"/protected-media/{escape_uri_path(media.file.name)}"
+        return response
+
+    @extend_schema(responses=AdminProductSerializer)
+    def delete(self, request, public_id, media_id):
+        media = self._media(public_id, media_id)
+        if media is None:
+            return error_response(request, 404, "not_found", "Média introuvable.")
+        product = media.product
+        with transaction.atomic():
+            kind = media.kind
+            media.delete()
+            record(request.user, "product.media_removed", product, after={"kind": kind})
+        return Response(AdminProductSerializer(product).data)

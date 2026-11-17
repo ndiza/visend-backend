@@ -1,0 +1,160 @@
+"""Produits et stock côté admin (SC-32, SC-33) : création, modification, stock motivé, journal."""
+
+import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
+from rest_framework.test import APIClient
+
+from apps.audit.models import AuditEvent
+from apps.catalog.models import Product
+from apps.inventory.models import StockMovement
+
+URL = "/api/v1/admin/products"
+PRODUCT = {
+    "name": "Montre connectée",
+    "description": "Écran couleur.",
+    "price_xof": 25_000,
+    "commission_xof": 5_000,
+}
+
+
+@pytest.fixture
+def admin(admin_user):
+    client = APIClient()
+    client.force_login(admin_user)
+    return client
+
+
+@pytest.fixture
+def created(admin):
+    return admin.post(URL, PRODUCT, format="json").json()
+
+
+def _stock(admin, product_id, **payload):
+    return admin.post(f"{URL}/{product_id}/stock", payload, format="json")
+
+
+def test_a_new_product_starts_as_draft_with_zero_stock_and_is_logged(admin, created, admin_user):
+    assert (created["status"], created["stock_available"]) == ("draft", 0)
+    event = AuditEvent.objects.get(action="product.created")
+    assert event.actor == admin_user
+    assert event.after["price_xof"] == 25_000
+
+
+def test_price_and_commission_changes_are_logged_with_before_and_after(admin, created):
+    admin.patch(
+        f"{URL}/{created['id']}", {"price_xof": 27_000, "commission_xof": 6_000}, format="json"
+    )
+
+    event = AuditEvent.objects.get(action="product.updated")
+    assert event.before == {"price_xof": 25_000, "commission_xof": 5_000}
+    assert event.after == {"price_xof": 27_000, "commission_xof": 6_000}
+    journal = admin.get(f"{URL}/{created['id']}/journal").json()
+    assert [e["label"] for e in journal] == ["Produit créé", "Produit modifié"]
+
+
+def test_stock_cannot_be_edited_directly(admin, created):
+    admin.patch(f"{URL}/{created['id']}", {"stock_available": 99}, format="json")
+
+    assert Product.objects.get().stock_available == 0
+
+
+def test_stock_entry_and_correction_need_a_reason_and_are_traced(admin, created, admin_user):
+    pid = created["id"]
+    assert _stock(admin, pid, kind="entry", delta=10, reason="").status_code == 400
+    assert (
+        _stock(admin, pid, kind="entry", delta=10, reason="Arrivage du 17/11").json()[
+            "stock_available"
+        ]
+        == 10
+    )
+    assert (
+        _stock(admin, pid, kind="correction", delta=-2, reason="Inventaire : 2 cassées").json()[
+            "stock_available"
+        ]
+        == 8
+    )
+
+    movements = admin.get(f"{URL}/{pid}/stock-movements").json()
+    assert [(m["delta"], m["reason"], m["note"], m["author"]) for m in movements] == [
+        (-2, "correction", "Inventaire : 2 cassées", admin_user.username),
+        (10, "entry", "Arrivage du 17/11", admin_user.username),
+    ]
+    events = AuditEvent.objects.filter(action="product.stock_adjusted").order_by("id")
+    assert [(e.before["stock"], e.after["stock"], e.after["note"]) for e in events] == [
+        (0, 10, "Arrivage du 17/11"),
+        (10, 8, "Inventaire : 2 cassées"),
+    ]
+
+
+def test_stock_never_goes_negative(admin, created):
+    _stock(admin, created["id"], kind="entry", delta=3, reason="Arrivage")
+
+    refused = _stock(admin, created["id"], kind="correction", delta=-4, reason="Erreur")
+
+    assert refused.json()["error"]["code"] == "stock_negative"
+    assert Product.objects.get().stock_available == 3
+    assert StockMovement.objects.count() == 1
+
+
+def test_an_entry_cannot_remove_stock(admin, created):
+    refused = _stock(admin, created["id"], kind="entry", delta=-1, reason="?")
+
+    assert refused.json()["error"]["code"] == "entry_must_add"
+
+
+def test_visible_from_level_follows_the_catalogue_rule(admin, created):
+    """DEC-21 : un niveau voit le produit si la commission est ≤ au prix du niveau."""
+    assert created["visible_from_level"] == 1  # 5 000 ≤ 9 900
+    body = admin.patch(f"{URL}/{created['id']}", {"commission_xof": 15_000}, format="json").json()
+    assert body["visible_from_level"] == 3  # 15 000 > 14 900, ≤ 19 900
+    body = admin.patch(f"{URL}/{created['id']}", {"commission_xof": 30_000}, format="json").json()
+    assert body["visible_from_level"] is None
+
+
+def test_media_upload_follows_formats_and_removal_is_logged(admin, created, settings, tmp_path):
+    settings.MEDIA_ROOT = tmp_path
+    pid = created["id"]
+    bad = admin.post(
+        f"{URL}/{pid}/media",
+        {"kind": "image", "file": SimpleUploadedFile("x.gif", b"GIF89a")},
+        format="multipart",
+    )
+    assert bad.json()["error"]["code"] == "invalid_media"
+
+    ok = admin.post(
+        f"{URL}/{pid}/media",
+        {"kind": "image", "file": SimpleUploadedFile("x.png", b"\x89PNG\r\n\x1a\n")},
+        format="multipart",
+    )
+    media = ok.json()["media"][0]
+    assert admin.get(media["url"]).status_code == 200
+    admin.delete(media["url"])
+
+    assert Product.objects.get().media.count() == 0
+    assert list(
+        AuditEvent.objects.filter(action__startswith="product.media")
+        .values_list("action", flat=True)
+        .order_by("id")
+    ) == [
+        "product.media_added",
+        "product.media_removed",
+    ]
+
+
+def test_a_product_is_archived_not_deleted(admin, created):
+    assert admin.delete(f"{URL}/{created['id']}").status_code == 405
+    assert Product.objects.count() == 1
+
+
+def test_sellers_cannot_use_the_admin_catalogue(seller, seller_client, created):
+    client = seller_client(seller)
+
+    assert client.get(URL).status_code == 403
+    assert (
+        client.post(
+            f"{URL}/{created['id']}/stock",
+            {"kind": "entry", "delta": 5, "reason": "x"},
+            format="json",
+        ).status_code
+        == 403
+    )

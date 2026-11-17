@@ -1,10 +1,12 @@
 from django.urls import path
 from rest_framework.routers import SimpleRouter
 
+from apps.catalog.api.admin_views import AdminMediaView, AdminProductViewSet
 from apps.catalog.api.views import SellerMediaDownloadView, SellerProductViewSet
 
 router = SimpleRouter(trailing_slash=False, use_regex_path=False)
 router.register("seller/products", SellerProductViewSet, basename="seller-product")
+router.register("admin/products", AdminProductViewSet, basename="admin-product")
 
 urlpatterns = [
     *router.urls,
@@ -12,5 +14,10 @@ urlpatterns = [
         "seller/products/<uuid:public_id>/media/<uuid:media_id>/download",
         SellerMediaDownloadView.as_view(),
         name="seller-product-media-download",
+    ),
+    path(
+        "admin/products/<uuid:public_id>/media/<uuid:media_id>",
+        AdminMediaView.as_view(),
+        name="admin-product-media-file",
     ),
 ]

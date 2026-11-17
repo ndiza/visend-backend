@@ -43,13 +43,35 @@ def test_seller_views_never_query_products_directly():
     offenders = [
         str(path.relative_to(root))
         for path in root.glob("*/api/*.py")
-        if "Product.objects" in path.read_text(encoding="utf-8")
+        if not path.name.startswith("admin_")  # vues admin : voir le test suivant
+        and "Product.objects" in path.read_text(encoding="utf-8")
     ]
 
     assert offenders == []
 
 
-ADMIN_ROUTES = ["/api/v1/admin/sellers", "/api/v1/admin/orders"]
+def test_every_admin_view_is_restricted_to_the_admin_role():
+    """Les fichiers admin_*.py voient tout : chaque vue doit exiger le rôle admin."""
+    import re
+
+    root = Path(__file__).resolve().parent.parent / "apps"
+    for path in root.glob("*/api/admin_*.py"):
+        source = path.read_text(encoding="utf-8")
+        views = re.findall(r"^class (\w+)\((?:[^)]*View[^)]*)\):", source, re.M)
+        guarded = re.findall(r"permission_classes = \[IsAdminRole\]", source)
+        assert views, path.name
+        assert len(guarded) == len(views), f"{path.name} : une vue sans IsAdminRole"
+
+
+ADMIN_ROUTES = [
+    "/api/v1/admin/sellers",
+    "/api/v1/admin/orders",
+    "/api/v1/admin/products",
+    "/api/v1/admin/commissions",
+    "/api/v1/admin/payouts",
+    "/api/v1/admin/dashboard",
+    "/api/v1/admin/settings/receiving-accounts",
+]
 
 
 @pytest.mark.django_db
