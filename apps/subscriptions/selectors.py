@@ -104,3 +104,22 @@ def catalog_access_for(seller: SellerProfile, now: datetime | None = None) -> Ca
         can_order=can_order,
         reason=reason,
     )
+
+
+RENEWAL_REMINDER_DAYS = 3  # DEC-71
+
+
+def renewal_reminder(access: CatalogAccess, now: datetime | None = None) -> str | None:
+    """DEC-71 : rappel 3 jours avant l'échéance (« soon ») et le jour même (« today »).
+
+    Compté en jours du calendrier local. Rien pendant la grâce ou après (autres bannières).
+    """
+    if access.subscription_state != "active" or access.ends_at is None:
+        return None
+    today = timezone.localdate(now or timezone.now())
+    days_left = (timezone.localdate(access.ends_at) - today).days
+    if days_left == 0:
+        return "today"
+    if 0 < days_left <= RENEWAL_REMINDER_DAYS:
+        return "soon"
+    return None

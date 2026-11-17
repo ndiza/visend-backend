@@ -9,6 +9,7 @@ SELLER_ROUTES = [
     "/api/v1/seller/products",
     "/api/v1/seller/access",
     "/api/v1/seller/orders",
+    "/api/v1/seller/orders/summary",
     "/api/v1/seller/delivery-cities",
 ]
 

@@ -6,6 +6,8 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnement
 
 ### Ajouté
 
+- `GET /seller/orders/summary` : nombre de commandes du vendeur par étape (Accueil).
+- `/seller/access` : `renewal_reminder` (rappel 3 jours avant l'échéance et le jour même, DEC-71) et `can_upgrade` (DEC-83).
 - Inscription : `accept_terms` obligatoire (DEC-90), date d'acceptation dans `SellerProfile.terms_accepted_at` (migration `accounts.0006`).
 
 ### Modifié

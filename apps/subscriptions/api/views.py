@@ -4,7 +4,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.permissions import IsSeller
-from apps.subscriptions.selectors import catalog_access_for
+from apps.subscriptions.models import SubscriptionPlan
+from apps.subscriptions.selectors import catalog_access_for, renewal_reminder
 
 _AccessSerializer = inline_serializer(
     name="SellerAccess",
@@ -16,6 +17,14 @@ _AccessSerializer = inline_serializer(
         "grace_until": serializers.DateTimeField(allow_null=True),
         "can_order": serializers.BooleanField(),
         "reason": serializers.CharField(),
+        "renewal_reminder": serializers.ChoiceField(
+            ["soon", "today"],
+            allow_null=True,
+            help_text="Rappel : 3 jours avant l'échéance ou le jour même (DEC-71)",
+        ),
+        "can_upgrade": serializers.BooleanField(
+            help_text="Un niveau supérieur existe : encart « Passez au niveau supérieur » (DEC-83)"
+        ),
     },
 )
 
@@ -37,5 +46,11 @@ class SellerAccessView(APIView):
                 "grace_until": access.grace_until,
                 "can_order": access.can_order,
                 "reason": access.reason,
+                "renewal_reminder": renewal_reminder(access),
+                # DEC-83 : l'encart disparaît au niveau le plus haut (aucun produit nommé).
+                "can_upgrade": access.level is not None
+                and SubscriptionPlan.objects.filter(
+                    is_active=True, level__gt=access.level
+                ).exists(),
             }
         )

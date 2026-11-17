@@ -1,12 +1,12 @@
 """Accès du vendeur selon l'abonnement et la validation du compte (DEC-70, DEC-73, DEC-75)."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.utils import timezone
 
 from apps.accounts.models import SellerProfile
-from apps.subscriptions.selectors import catalog_access_for
+from apps.subscriptions.selectors import catalog_access_for, renewal_reminder
 
 
 @pytest.fixture
@@ -120,6 +120,24 @@ def test_access_endpoint_reports_the_state_for_banners(approved_seller, subscrib
     assert data["subscription_state"] == "grace"
     assert data["can_order"] is True
     assert data["grace_until"] is not None
+    assert data["can_upgrade"] is True
+
+
+@pytest.mark.parametrize(("level", "expected"), [(1, True), (3, True), (4, False)])
+def test_dec83_the_upgrade_prompt_disappears_at_the_top_level(
+    approved_seller, subscribe, seller_client, level, expected
+):
+    subscribe(approved_seller, level)
+
+    data = seller_client(approved_seller).get("/api/v1/seller/access").json()
+
+    assert data["can_upgrade"] is expected
+
+
+def test_no_upgrade_prompt_without_a_subscription(approved_seller, seller_client):
+    data = seller_client(approved_seller).get("/api/v1/seller/access").json()
+
+    assert data["can_upgrade"] is False
 
 
 def test_dec80_a_suspended_seller_sees_no_catalog_and_cannot_order(
@@ -137,3 +155,34 @@ def test_dec80_a_suspended_seller_sees_no_catalog_and_cannot_order(
     assert client.get("/api/v1/seller/products").json()["count"] == 0
     assert client.get(f"/api/v1/seller/products/{product.public_id}").status_code == 404
     assert client.get("/api/v1/seller/access").json()["reason"] == "account_suspended"
+
+
+@pytest.mark.parametrize(
+    ("ends_in", "expected"),
+    [
+        (timedelta(days=5), None),
+        (timedelta(days=4), None),
+        (timedelta(days=3), "soon"),
+        (timedelta(days=1), "soon"),
+        (timedelta(hours=10), "today"),
+    ],
+)
+def test_dec71_renewal_reminder_three_days_before_and_on_the_day(
+    approved_seller, subscribe, ends_in, expected
+):
+    # Lundi 8 h (heure de Dakar = UTC) : « today » tombe bien le même jour.
+    now = datetime(2026, 11, 16, 8, 0, tzinfo=UTC)
+    subscribe(approved_seller, 2, starts_at=now - timedelta(days=20), ends_at=now + ends_in)
+
+    access = catalog_access_for(approved_seller, now)
+
+    assert renewal_reminder(access, now) == expected
+
+
+def test_no_renewal_reminder_during_grace(approved_seller, subscribe, seller_client):
+    _period(subscribe, approved_seller, 2, ended_days_ago=1)
+
+    data = seller_client(approved_seller).get("/api/v1/seller/access").json()
+
+    assert data["subscription_state"] == "grace"
+    assert data["renewal_reminder"] is None

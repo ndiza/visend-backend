@@ -2,8 +2,9 @@
 
 from uuid import UUID
 
-from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import mixins, status, viewsets
+from django.db.models import Count
+from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
@@ -66,6 +67,35 @@ class SellerOrderViewSet(
         )
         wanted = self.request.query_params.get("status")
         return queryset.filter(status=wanted) if wanted else queryset
+
+    @extend_schema(
+        parameters=[],
+        responses=inline_serializer(
+            name="SellerOrderCounts",
+            many=True,
+            fields={
+                "status": serializers.CharField(),
+                "label": serializers.CharField(),
+                "count": serializers.IntegerField(),
+            },
+        ),
+    )
+    @action(detail=False, methods=["get"])
+    def summary(self, request):
+        """Nombre de commandes du vendeur par étape, pour l'accueil (SC-11). Étapes vides omises."""
+        counts = dict(
+            Order.objects.filter(seller=request.user.seller_profile)
+            .values_list("status")
+            .annotate(n=Count("id"))
+            .values_list("status", "n")
+        )
+        return Response(
+            [
+                {"status": value, "label": label, "count": counts[value]}
+                for value, label in Order.Status.choices
+                if counts.get(value)
+            ]
+        )
 
     def get_serializer_class(self):
         if self.action == "create":
