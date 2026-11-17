@@ -6,6 +6,7 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnement
 
 ### Ajouté
 
+- Commissions : compte de destination et titulaire, gel (vendeur suspendu), détail par exemplaire gardé, `GET /seller/payouts`, filtre des versements, compteur `commissions_due`. Historique admin : « Étape : … ». 424 tests.
 - Espace admin (DEC-95 à DEC-97) : journal complété (montant, référence, quantités) et lisible par commande et par vendeur ; devis de livraison `POST /admin/orders/{id}/delivery-quote` (mêmes calculs que la saisie) ; numéros de réception Wave / Orange Money réglables (`/admin/settings/receiving-accounts`) ; accueil admin `GET /admin/dashboard` (files de travail, espèces en retard après 24 h) ; recherche admin (commandes, vendeurs), filtre par livreur ; `next_steps` (étapes possibles calculées par le serveur) ; état des espèces et des paiements dans le détail admin. 418 tests.
 - Commande `create_admin` (et `make create-admin NAME=…`) : administrateur VISEND au rôle « admin », mot de passe aléatoire affiché une seule fois. `createsuperuser` ne donnait pas ce rôle.
 - Commandes vendeur : recherche `?search=` (nom ou bout de téléphone du client), libellé de chaque étape dans l'historique, commission de la commande et son échéance.
