@@ -30,7 +30,12 @@ from apps.logistics.services import (
 from apps.orders.api.serializers import SellerOrderDetailSerializer
 from apps.orders.api.views import _order_error
 from apps.orders.models import Order
-from apps.orders.services import OrderError, cancel_order_by_admin, transition
+from apps.orders.services import (
+    ALLOWED_TRANSITIONS,
+    OrderError,
+    cancel_order_by_admin,
+    transition,
+)
 
 S = Order.Status
 CASH_REMITTANCE_DELAY = timedelta(hours=24)  # DEC-47 : remise sous 24 h après l'encaissement
@@ -77,6 +82,7 @@ class AdminOrderSerializer(SellerOrderDetailSerializer):
     refused_return_pending = serializers.BooleanField(read_only=True)
     cash = serializers.SerializerMethodField()
     payments = serializers.SerializerMethodField()
+    next_steps = serializers.SerializerMethodField()
 
     class Meta(SellerOrderDetailSerializer.Meta):
         fields = [
@@ -87,6 +93,7 @@ class AdminOrderSerializer(SellerOrderDetailSerializer):
             "refused_returned_at",
             "cash",
             "payments",
+            "next_steps",
         ]
 
     def get_seller(self, order) -> dict:
@@ -110,6 +117,10 @@ class AdminOrderSerializer(SellerOrderDetailSerializer):
             "remitted_at": remittance.remitted_at,
             "overdue": overdue,
         }
+
+    def get_next_steps(self, order) -> list[str]:
+        """Étapes que l'admin peut déclencher depuis l'étape actuelle (règles du serveur)."""
+        return sorted(ALLOWED_TRANSITIONS[order.status] & ADMIN_STEPS)
 
     def get_payments(self, order) -> list[dict]:
         return [

@@ -258,3 +258,15 @@ def test_admin_finds_orders_by_customer_and_sellers_by_name(admin_client, make_o
 
     assert [o["customer"]["name"] for o in orders] == ["Fatou Sall"]
     assert [s["full_name"] for s in sellers] == ["Aminata Ba"]
+
+
+def test_next_steps_follow_the_server_rules(admin_client, make_order, shipped, watch):
+    new = make_order()
+    on_the_road = shipped([(watch, 1)])
+
+    assert admin_client.get(f"{ORDERS}/{new.public_id}").json()["next_steps"] == [
+        "cancelled",
+        "confirmed",
+    ]
+    # En livraison : le résultat se saisit par la livraison, pas par une étape.
+    assert admin_client.get(f"{ORDERS}/{on_the_road.public_id}").json()["next_steps"] == []
