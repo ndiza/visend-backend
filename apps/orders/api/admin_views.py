@@ -128,6 +128,8 @@ class AdminOrderSerializer(SellerOrderDetailSerializer):
 
     def get_next_steps(self, order) -> list[str]:
         """Étapes que l'admin peut déclencher depuis l'étape actuelle (règles du serveur)."""
+        if order.status == S.AWAITING_SELLER:
+            return []  # DEC-99 : seul le vendeur choisit la suite
         return sorted(ALLOWED_TRANSITIONS[order.status] & ADMIN_STEPS)
 
     def get_payments(self, order) -> list[dict]:

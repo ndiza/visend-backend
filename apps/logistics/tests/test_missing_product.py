@@ -81,6 +81,7 @@ def test_marking_missing_puts_the_order_on_hold_and_logs_it(
 
     assert body["status"] == "awaiting_seller"
     assert body["can_mark_missing"] is False
+    assert body["next_steps"] == []  # aucun bouton d'étape : le vendeur choisit
     assert _stock(watch) == 7  # les exemplaires introuvables ne réapparaissent pas
     event = AuditEvent.objects.get(action="order.items_missing")
     assert event.actor == admin_user and event.after["missing"] == {"Montre": 1}
