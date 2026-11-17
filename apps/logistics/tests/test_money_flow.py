@@ -448,3 +448,70 @@ def test_a_seller_cannot_trigger_payouts(due_commissions, seller, seller_client)
     )
 
     assert response.status_code == 403
+
+
+# --- Vérifications demandées par le fondateur (17/11/2026)
+
+
+def test_outside_dakar_partial_delivery_kept_products_plus_full_transport(
+    admin_client, shipped, watch, bag, thies, seller, seller_client
+):
+    """Thiès, refus partiel : le client paie les produits gardés + tout le transport (DEC-43,
+    DEC-51) ; la commission ne porte que sur les produits gardés (DEC-45)."""
+    order = shipped([(watch, 2), (bag, 1)], city=thies)
+    _deliver(admin_client, order, [(watch, 2), (bag, 0)])
+    kept = 2 * watch.price_xof
+    expected = kept + thies.transport_fee_xof
+
+    totals = seller_client(seller).get(f"/api/v1/seller/orders/{order.public_id}").json()["totals"]
+    assert (totals["products_xof"], totals["transport_xof"], totals["to_announce_xof"]) == (
+        kept,
+        thies.transport_fee_xof,
+        expected,
+    )
+    assert totals["expected_commission_xof"] == 2 * watch.commission_xof
+
+    full_order = kept + bag.price_xof + thies.transport_fee_xof
+    refused = admin_client.post(
+        f"{ORDERS}/{order.public_id}/mobile-payment",
+        {"wallet": "wave", "provider_reference": "WV-9", "amount_xof": full_order},
+        format="json",
+    )
+    assert refused.json()["error"]["details"] == {
+        "expected_xof": expected,
+        "received_xof": full_order,
+    }
+
+    paid = admin_client.post(
+        f"{ORDERS}/{order.public_id}/mobile-payment",
+        {"wallet": "wave", "provider_reference": "WV-9", "amount_xof": expected},
+        format="json",
+    )
+    assert paid.json()["status"] == "paid"
+    assert Commission.objects.get(order=order).amount_xof == 2 * watch.commission_xof
+
+
+def test_refused_product_stays_reserved_until_really_back_at_the_depot(
+    admin_client, shipped, watch, bag, thies
+):
+    """DEC-91 : ni la livraison, ni le paiement ne rendent le produit refusé au stock ;
+    seul le retour au dépôt le fait, une seule fois."""
+    before_order = _stock(bag)
+    order = shipped([(watch, 1), (bag, 1)], city=thies)
+    reserved = _stock(bag)
+    assert reserved == before_order - 1
+
+    _deliver(admin_client, order, [(watch, 1), (bag, 0)])
+    assert _stock(bag) == reserved  # chez le transporteur : toujours réservé
+    admin_client.post(
+        f"{ORDERS}/{order.public_id}/mobile-payment",
+        {"wallet": "wave", "provider_reference": "WV-10", "amount_xof": watch.price_xof + 2_500},
+        format="json",
+    )
+    assert _stock(bag) == reserved  # payé, mais pas encore revenu au dépôt
+
+    _refused_return(admin_client, order)
+    assert _stock(bag) == reserved + 1  # revenu au dépôt : de nouveau en vente
+    _refused_return(admin_client, order)
+    assert _stock(bag) == reserved + 1  # pas de double retour
+    assert _stock(watch) == 9  # la montre gardée ne revient jamais
