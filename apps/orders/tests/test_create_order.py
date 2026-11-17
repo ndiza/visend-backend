@@ -12,30 +12,6 @@ from apps.orders.models import Order, OrderStatusEvent
 URL = "/api/v1/seller/orders"
 
 
-@pytest.fixture
-def watch(db):
-    return Product.objects.create(
-        name="Montre",
-        description="d",
-        price_xof=15_000,
-        commission_xof=3_000,
-        stock_available=5,
-        status="published",
-    )
-
-
-@pytest.fixture
-def bag(db):
-    return Product.objects.create(
-        name="Sac",
-        description="d",
-        price_xof=22_000,
-        commission_xof=7_500,
-        stock_available=2,
-        status="published",
-    )
-
-
 def _payload(city, *lines):
     return {
         "items": [{"product_id": str(p.public_id), "quantity": q} for p, q in lines],
@@ -48,14 +24,6 @@ def _payload(city, *lines):
         },
         "delivery_city_id": city.id,
     }
-
-
-@pytest.fixture
-def client(make_ordering_seller, seller_client):
-    seller = make_ordering_seller(level=2)
-    c = seller_client(seller)
-    c.seller = seller
-    return c
 
 
 def test_dec41_dec55_an_order_outside_dakar_with_two_products(client, watch, bag, thies):

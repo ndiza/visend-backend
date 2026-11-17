@@ -1063,6 +1063,42 @@ paths:
               schema:
                 $ref: '#/components/schemas/SellerOrderDetail'
           description: ''
+  /api/v1/seller/orders/quote:
+    post:
+      operationId: v1_seller_orders_quote_create
+      description: |-
+        Récapitulatif avant validation : total à annoncer, commission, stock (SC-14, DEC-55).
+
+        Ne crée rien et ne réserve rien. Montants identiques à ceux de la commande créée.
+      parameters:
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderQuoteInput'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OrderQuoteInput'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OrderQuoteInput'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderQuote'
+          description: ''
   /api/v1/seller/orders/summary:
     get:
       operationId: v1_seller_orders_summary_list
@@ -1685,6 +1721,54 @@ components:
       required:
       - product_id
       - quantity
+    OrderQuote:
+      type: object
+      description: Récapitulatif avant validation (SC-14). Tous les montants viennent
+        du serveur.
+      properties:
+        lines:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
+        city:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
+        products_xof:
+          type: integer
+        transport_xof:
+          type: integer
+          nullable: true
+        to_announce_xof:
+          type: integer
+        expected_commission_xof:
+          type: integer
+        shortages:
+          type: object
+          additionalProperties: {}
+      required:
+      - city
+      - expected_commission_xof
+      - lines
+      - products_xof
+      - shortages
+      - to_announce_xof
+      - transport_xof
+    OrderQuoteInput:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderLineInput'
+        delivery_city_id:
+          type: integer
+          nullable: true
+      required:
+      - items
     OrderStatusEnum:
       enum:
       - new
@@ -2051,10 +2135,17 @@ components:
         download_url:
           type: string
           readOnly: true
+        size_bytes:
+          type: integer
+          nullable: true
+          readOnly: true
+          description: Taille du fichier, affichée avant un téléchargement (vidéos
+            jusqu'à 100 Mo)
       required:
       - download_url
       - id
       - kind
+      - size_bytes
     SellerOrder:
       type: object
       properties:

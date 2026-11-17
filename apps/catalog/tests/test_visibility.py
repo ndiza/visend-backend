@@ -221,3 +221,31 @@ def test_a_media_cannot_be_fetched_through_another_product(client_at_level, sett
 
 def test_a_malformed_product_id_is_simply_not_found(client_at_level):
     assert client_at_level(1).get("/api/v1/seller/products/pas-un-uuid").status_code == 404
+
+
+def test_products_are_listed_in_french_alphabetical_order(client_at_level):
+    for name in ("Sac", "lampe", "Écouteurs", "Enceinte"):
+        _product(1_000, name=name)
+
+    response = client_at_level(1).get("/api/v1/seller/products")
+
+    assert [item["name"] for item in response.json()["results"]] == [
+        "Écouteurs",
+        "Enceinte",
+        "lampe",
+        "Sac",
+    ]
+
+
+def test_media_size_is_given_before_download(client_at_level, settings, tmp_path):
+    settings.MEDIA_ROOT = tmp_path
+    product = _product(1_000)
+    video = ProductMedia(product=product, kind="video")
+    video.file.save("demo.mp4", ContentFile(b"x" * 2048), save=True)
+    missing = ProductMedia.objects.create(product=product, kind="image", file="absent.jpg")
+
+    media = client_at_level(1).get(f"/api/v1/seller/products/{product.public_id}").json()["media"]
+
+    sizes = {m["id"]: m["size_bytes"] for m in media}
+    assert sizes[str(video.public_id)] == 2048
+    assert sizes[str(missing.public_id)] is None

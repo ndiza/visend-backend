@@ -4,6 +4,7 @@ import mimetypes
 from pathlib import PurePosixPath
 
 from django.conf import settings
+from django.db.models.functions import Collate
 from django.http import FileResponse, Http404, HttpResponse
 from django.utils.encoding import escape_uri_path
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -37,7 +38,8 @@ class SellerProductViewSet(
         queryset = visible_products_for(self.request.user.seller_profile)
         if self.request.query_params.get("available") == "true":
             queryset = queryset.filter(stock_available__gt=0)
-        return queryset.prefetch_related("media").order_by("name", "id")
+        # Ordre alphabétique français : « Écouteurs » avant « Sac » (collation ICU de PostgreSQL).
+        return queryset.prefetch_related("media").order_by(Collate("name", "fr-x-icu"), "id")
 
 
 class SellerMediaDownloadView(APIView):

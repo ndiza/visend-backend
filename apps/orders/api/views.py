@@ -12,6 +12,8 @@ from apps.core.exceptions import error_response
 from apps.core.permissions import IsSeller
 from apps.orders.api.serializers import (
     OrderCreateSerializer,
+    OrderQuoteInputSerializer,
+    OrderQuoteSerializer,
     SellerOrderDetailSerializer,
     SellerOrderSerializer,
 )
@@ -22,6 +24,7 @@ from apps.orders.services import (
     OrderLineRequest,
     cancel_order_by_seller,
     create_order,
+    quote_order,
 )
 
 _ERROR_STATUS = {
@@ -141,6 +144,26 @@ class SellerOrderViewSet(
         return Response(
             body, status=status.HTTP_201_CREATED if result.created else status.HTTP_200_OK
         )
+
+    @extend_schema(request=OrderQuoteInputSerializer, responses=OrderQuoteSerializer)
+    @action(detail=False, methods=["post"])
+    def quote(self, request):
+        """Récapitulatif avant validation : total à annoncer, commission, stock (SC-14, DEC-55).
+
+        Ne crée rien et ne réserve rien. Montants identiques à ceux de la commande créée.
+        """
+        payload = OrderQuoteInputSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        try:
+            quote = quote_order(
+                seller=request.user.seller_profile,
+                lines=[OrderLineRequest(i["product_id"], i["quantity"]) for i in data["items"]],
+                delivery_city_id=data["delivery_city_id"],
+            )
+        except OrderError as exc:
+            return _order_error(request, exc)
+        return Response(OrderQuoteSerializer(quote).data)
 
     @extend_schema(request=None, responses=SellerOrderDetailSerializer)
     @action(detail=True, methods=["post"])

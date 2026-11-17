@@ -79,6 +79,102 @@ class CreateOrderResult:
     warnings: list[str] = field(default_factory=list)
 
 
+def _check_lines(lines: list[OrderLineRequest]) -> list[UUID]:
+    if not lines:
+        raise OrderError("empty_order", "Ajoutez au moins un produit.")
+    public_ids = [line.product_public_id for line in lines]
+    if len(set(public_ids)) != len(public_ids):
+        raise OrderError(
+            "duplicate_product", "Un même produit apparaît deux fois : indiquez une quantité."
+        )
+    if any(line.quantity < 1 for line in lines):
+        raise OrderError("invalid_quantity", "La quantité doit être d'au moins 1.")
+    return public_ids
+
+
+def _active_city(delivery_city_id: int) -> DeliveryCity:
+    city = DeliveryCity.objects.filter(pk=delivery_city_id, is_active=True).first()
+    if city is None:
+        raise OrderError("unknown_city", "Ville de livraison inconnue.")
+    return city
+
+
+def transport_fee_for(city: DeliveryCity) -> int:
+    """DEC-50 : livraison gratuite pour le client dans Dakar ; DEC-54 : tarif de la ville sinon."""
+    return 0 if city.is_dakar else city.transport_fee_xof
+
+
+@dataclass
+class QuoteLine:
+    product: Product
+    quantity: int
+
+    @property
+    def price_xof(self) -> int:
+        return self.product.price_xof * self.quantity
+
+    @property
+    def commission_xof(self) -> int:
+        return self.product.commission_xof * self.quantity  # DEC-45 : par exemplaire
+
+
+@dataclass
+class OrderQuote:
+    """Récapitulatif avant validation (SC-14, DEC-55). Ne crée rien et ne réserve rien."""
+
+    lines: list[QuoteLine]
+    city: DeliveryCity | None
+
+    @property
+    def products_xof(self) -> int:
+        return sum(line.price_xof for line in self.lines)
+
+    @property
+    def transport_xof(self) -> int | None:
+        return None if self.city is None else transport_fee_for(self.city)
+
+    @property
+    def to_announce_xof(self) -> int:
+        return self.products_xof + (self.transport_xof or 0)
+
+    @property
+    def expected_commission_xof(self) -> int:
+        return sum(line.commission_xof for line in self.lines)
+
+    @property
+    def shortages(self) -> dict[str, dict[str, int]]:
+        return {
+            str(line.product.public_id): {
+                "requested": line.quantity,
+                "available": line.product.stock_available,
+            }
+            for line in self.lines
+            if line.quantity > line.product.stock_available
+        }
+
+
+def quote_order(
+    *, seller: SellerProfile, lines: list[OrderLineRequest], delivery_city_id: int | None
+) -> OrderQuote:
+    """Mêmes montants que la commande créée, calculés par le serveur (aucun calcul côté écran).
+
+    Les produits hors niveau sont traités comme inexistants (DEC-23). Le stock est indiqué, pas
+    réservé : la création de commande le vérifie à nouveau.
+    """
+    public_ids = _check_lines(lines)
+    city = None if delivery_city_id is None else _active_city(delivery_city_id)
+    products = {
+        p.public_id: p for p in visible_products_for(seller).filter(public_id__in=public_ids)
+    }
+    missing = [str(pid) for pid in public_ids if pid not in products]
+    if missing:
+        raise OrderError("unknown_product", "Produit introuvable.", {"products": missing})
+    return OrderQuote(
+        lines=[QuoteLine(products[line.product_public_id], line.quantity) for line in lines],
+        city=city,
+    )
+
+
 def create_order(
     *,
     seller: SellerProfile,
@@ -99,19 +195,8 @@ def create_order(
             "Vous ne pouvez pas commander pour le moment.",
             {"reason": access.reason},
         )
-    if not lines:
-        raise OrderError("empty_order", "Ajoutez au moins un produit.")
-    public_ids = [line.product_public_id for line in lines]
-    if len(set(public_ids)) != len(public_ids):
-        raise OrderError(
-            "duplicate_product", "Un même produit apparaît deux fois : indiquez une quantité."
-        )
-    if any(line.quantity < 1 for line in lines):
-        raise OrderError("invalid_quantity", "La quantité doit être d'au moins 1.")
-
-    city = DeliveryCity.objects.filter(pk=delivery_city_id, is_active=True).first()
-    if city is None:
-        raise OrderError("unknown_city", "Ville de livraison inconnue.")
+    public_ids = _check_lines(lines)
+    city = _active_city(delivery_city_id)
 
     try:
         with transaction.atomic():
@@ -153,7 +238,7 @@ def create_order(
                 preferred_delivery_slot=customer.preferred_delivery_slot,
                 delivery_city=city,
                 is_dakar=city.is_dakar,
-                transport_fee_xof=0 if city.is_dakar else city.transport_fee_xof,
+                transport_fee_xof=transport_fee_for(city),
                 idempotency_key=idempotency_key,
             )
             for line in lines:

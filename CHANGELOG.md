@@ -6,6 +6,9 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnement
 
 ### Ajouté
 
+- `POST /seller/orders/quote` : récapitulatif avant validation (total à annoncer, transport, commission, ruptures), mêmes contrôles et mêmes montants que la création, sans rien créer ni réserver.
+- Médias produit : `size_bytes` (taille affichée avant un téléchargement, vidéos jusqu'à 100 Mo).
+- Catalogue vendeur trié dans l'ordre alphabétique français (collation ICU `fr-x-icu`).
 - `GET /seller/orders/summary` : nombre de commandes du vendeur par étape (Accueil).
 - `/seller/access` : `renewal_reminder` (rappel 3 jours avant l'échéance et le jour même, DEC-71) et `can_upgrade` (DEC-83).
 - Inscription : `accept_terms` obligatoire (DEC-90), date d'acceptation dans `SellerProfile.terms_accepted_at` (migration `accounts.0006`).

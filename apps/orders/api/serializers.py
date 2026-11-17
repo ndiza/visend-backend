@@ -41,7 +41,44 @@ class OrderCreateSerializer(serializers.Serializer):
     delivery_city_id = serializers.IntegerField()
 
 
+class OrderQuoteInputSerializer(serializers.Serializer):
+    items = OrderLineInputSerializer(many=True, allow_empty=False)
+    delivery_city_id = serializers.IntegerField(required=False, allow_null=True, default=None)
+
+
 # --- Sortie
+
+
+class OrderQuoteSerializer(serializers.Serializer):
+    """Récapitulatif avant validation (SC-14). Tous les montants viennent du serveur."""
+
+    lines = serializers.SerializerMethodField()
+    city = serializers.SerializerMethodField()
+    products_xof = serializers.IntegerField()
+    transport_xof = serializers.IntegerField(allow_null=True)
+    to_announce_xof = serializers.IntegerField()
+    expected_commission_xof = serializers.IntegerField()
+    shortages = serializers.DictField()
+
+    def get_lines(self, quote) -> list[dict]:
+        return [
+            {
+                "product_id": str(line.product.public_id),
+                "product_name": line.product.name,
+                "quantity": line.quantity,
+                "unit_price_xof": line.product.price_xof,
+                "unit_commission_xof": line.product.commission_xof,
+                "stock_available": line.product.stock_available,
+                "price_xof": line.price_xof,
+                "commission_xof": line.commission_xof,
+            }
+            for line in quote.lines
+        ]
+
+    def get_city(self, quote) -> dict | None:
+        if quote.city is None:
+            return None
+        return {"id": quote.city.pk, "name": quote.city.name, "is_dakar": quote.city.is_dakar}
 
 
 class OrderItemSerializer(serializers.ModelSerializer):

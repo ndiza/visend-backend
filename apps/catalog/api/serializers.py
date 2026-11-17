@@ -7,10 +7,19 @@ from apps.catalog.models import Product, ProductMedia
 class SellerMediaSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(source="public_id", read_only=True)
     download_url = serializers.SerializerMethodField()
+    size_bytes = serializers.SerializerMethodField(
+        help_text="Taille du fichier, affichée avant un téléchargement (vidéos jusqu'à 100 Mo)"
+    )
 
     class Meta:
         model = ProductMedia
-        fields = ["id", "kind", "download_url"]
+        fields = ["id", "kind", "download_url", "size_bytes"]
+
+    def get_size_bytes(self, media) -> int | None:
+        try:
+            return media.file.size
+        except (FileNotFoundError, OSError, ValueError):
+            return None  # fichier absent du stockage : l'écran n'affiche pas de taille
 
     def get_download_url(self, media) -> str:
         return reverse(
