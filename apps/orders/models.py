@@ -22,6 +22,8 @@ class Order(PublicIdModel, TimeStampedModel):
         CONFIRMED = "confirmed", "Confirmée"
         PREPARING = "preparing", "En préparation"
         SHIPPING = "shipping", "En livraison"
+        # DEC-99 : produit manquant avant l'expédition, le vendeur choisit la suite.
+        AWAITING_SELLER = "awaiting_seller", "Produit manquant : choix du vendeur"
         DELIVERED = "delivered", "Livrée"
         PAID = "paid", "Payée"
         COMMISSION_PAID = "commission_paid", "Commission versée"
@@ -70,6 +72,7 @@ class Order(PublicIdModel, TimeStampedModel):
                         "confirmed",
                         "preparing",
                         "shipping",
+                        "awaiting_seller",
                         "delivered",
                         "paid",
                         "commission_paid",
@@ -109,7 +112,9 @@ class Order(PublicIdModel, TimeStampedModel):
         """Mention « 1 produit sur 2 livré » : une mention, pas une étape (DEC-64)."""
         items = list(self.items.all())
         recorded = [item for item in items if item.quantity_kept is not None]
-        return bool(recorded) and any(item.quantity_kept < item.quantity for item in recorded)
+        return bool(recorded) and any(
+            item.quantity_kept < item.effective_quantity for item in recorded
+        )
 
     @property
     def refused_return_pending(self) -> bool:
@@ -130,6 +135,9 @@ class OrderItem(models.Model):
     unit_price_xof = models.PositiveBigIntegerField()
     unit_commission_xof = models.PositiveBigIntegerField()
     quantity_kept = models.PositiveIntegerField(null=True, blank=True)
+    # DEC-99 : exemplaires introuvables avant l'expédition. Ils ne sont ni livrés, ni
+    # facturés, ni remis en stock (ils n'existent pas).
+    quantity_missing = models.PositiveIntegerField(default=0)
 
     class Meta:
         constraints = [
@@ -137,11 +145,16 @@ class OrderItem(models.Model):
                 condition=Q(quantity__gt=0), name="order_item_quantity_positive"
             ),
             models.CheckConstraint(
+                condition=Q(quantity_missing__lte=F("quantity")),
+                name="order_item_missing_within_quantity",
+            ),
+            models.CheckConstraint(
                 condition=Q(unit_price_xof__gt=0, unit_commission_xof__gt=0),
                 name="order_item_amounts_positive",
             ),
             models.CheckConstraint(
-                condition=Q(quantity_kept__isnull=True) | Q(quantity_kept__lte=F("quantity")),
+                condition=Q(quantity_kept__isnull=True)
+                | Q(quantity_kept__lte=F("quantity") - F("quantity_missing")),
                 name="order_item_kept_not_above_ordered",
             ),
             models.UniqueConstraint(
@@ -151,6 +164,11 @@ class OrderItem(models.Model):
 
     def __str__(self):
         return f"{self.quantity} × {self.product_id}"
+
+    @property
+    def effective_quantity(self) -> int:
+        """Quantité réellement à livrer : commandée moins manquante (DEC-99)."""
+        return self.quantity - self.quantity_missing
 
     @property
     def commission_due_xof(self) -> int:

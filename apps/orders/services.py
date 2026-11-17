@@ -29,8 +29,10 @@ S = Order.Status
 # DEC-64 : enchaînements autorisés entre les étapes.
 ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     S.NEW: {S.CONFIRMED, S.CANCELLED},
-    S.CONFIRMED: {S.PREPARING, S.CANCELLED},
-    S.PREPARING: {S.SHIPPING, S.CANCELLED},
+    S.CONFIRMED: {S.PREPARING, S.CANCELLED, S.AWAITING_SELLER},
+    S.PREPARING: {S.SHIPPING, S.CANCELLED, S.AWAITING_SELLER},
+    # DEC-99 : seul le choix du vendeur fait sortir de cette étape (voir seller_missing_choice).
+    S.AWAITING_SELLER: {S.PREPARING, S.CANCELLED},
     S.SHIPPING: {S.DELIVERED, S.DELIVERY_FAILED},
     S.DELIVERY_FAILED: {S.SHIPPING, S.RETURNED},
     S.DELIVERED: {S.PAID},
@@ -276,11 +278,13 @@ def create_order(
 def _release_reserved_stock(order: Order, actor, reason: str) -> None:
     for item in order.items.select_related("product").order_by("product_id"):
         Product.objects.filter(pk=item.product_id).update(
-            stock_available=F("stock_available") + item.quantity
+            stock_available=F("stock_available") + item.effective_quantity
         )
+        if not item.effective_quantity:
+            continue  # tous les exemplaires manquaient : rien à remettre (DEC-99)
         StockMovement.objects.create(
             product_id=item.product_id,
-            delta=item.quantity,
+            delta=item.effective_quantity,
             reason=reason,
             order=order,
             author=actor,
@@ -334,3 +338,82 @@ def cancel_order_by_admin(order: Order, *, admin) -> Order:
             {"status": order.status},
         )
     return transition(order, S.CANCELLED, actor=admin)
+
+
+def mark_missing_items(order: Order, *, admin, missing: dict[UUID, int]) -> Order:
+    """DEC-99 : l'admin constate des exemplaires introuvables avant l'expédition.
+
+    Ils étaient réservés à la commande, donc déjà hors du stock disponible : ils n'y
+    reviendront jamais (ni à l'annulation, ni au retour). La commande attend le choix du
+    vendeur. La trace est une ligne du journal, avec les quantités.
+    """
+    from apps.audit.services import record
+
+    if not missing or any(q < 1 for q in missing.values()):
+        raise OrderError("invalid_missing", "Indiquez au moins un exemplaire manquant.")
+    with transaction.atomic():
+        locked = Order.objects.select_for_update().get(pk=order.pk)
+        if locked.status not in (S.CONFIRMED, S.PREPARING):
+            raise OrderError(
+                "invalid_transition",
+                "Un produit manquant se signale avant l'expédition (confirmée ou en préparation).",
+                {"status": locked.status},
+            )
+        items = {i.product.public_id: i for i in locked.items.select_related("product")}
+        unknown = [str(p) for p in missing if p not in items]
+        if unknown:
+            raise OrderError(
+                "unknown_product", "Produit absent de la commande.", {"products": unknown}
+            )
+        for public_id, qty in missing.items():
+            item = items[public_id]
+            if qty > item.effective_quantity:
+                raise OrderError(
+                    "invalid_missing",
+                    "Plus d'exemplaires manquants que commandés.",
+                    {"product": str(public_id), "remaining": item.effective_quantity},
+                )
+            item.quantity_missing += qty
+            item.save(update_fields=["quantity_missing"])
+            # Trace sur la fiche produit : ces exemplaires réservés n'existaient pas.
+            record(
+                admin,
+                "product.units_missing",
+                item.product,
+                after={"quantity": qty, "order_customer": locked.customer_name},
+            )
+        record(
+            admin,
+            "order.items_missing",
+            locked,
+            before={"status": locked.status},
+            after={
+                "status": S.AWAITING_SELLER,
+                "missing": {items[p].product.name: q for p, q in missing.items()},
+            },
+        )
+    return transition(order, S.AWAITING_SELLER, actor=admin)
+
+
+SELLER_CHOICES = ("send_rest", "cancel")
+
+
+def seller_missing_choice(seller: SellerProfile, order: Order, choice: str) -> Order:
+    """DEC-99 : le vendeur envoie le reste, ou annule toute la commande."""
+    from apps.audit.services import record
+
+    if order.seller_id != seller.pk:
+        raise OrderError("not_found", "Commande introuvable.")
+    if choice not in SELLER_CHOICES:
+        raise OrderError("invalid_choice", "Choix inconnu.")
+    with transaction.atomic():
+        locked = Order.objects.select_for_update().get(pk=order.pk)
+        if locked.status != S.AWAITING_SELLER:
+            raise OrderError("no_choice_expected", "Aucun choix n'est attendu pour cette commande.")
+        if choice == "send_rest" and not any(i.effective_quantity for i in locked.items.all()):
+            raise OrderError(
+                "nothing_left", "Tous les produits manquent : la commande ne peut qu'être annulée."
+            )
+        record(seller.user, "order.seller_choice", locked, after={"choice": choice})
+    target = S.PREPARING if choice == "send_rest" else S.CANCELLED
+    return transition(order, target, actor=seller.user)

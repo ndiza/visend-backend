@@ -591,6 +591,76 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedJournalEntryList'
           description: ''
+  /api/v1/admin/orders/{public_id}/missing-items:
+    post:
+      operationId: v1_admin_orders_missing_items_create
+      description: 'DEC-99 : exemplaires introuvables avant l''expédition ; le vendeur
+        choisit la suite.'
+      parameters:
+      - in: query
+        name: carrier
+        schema:
+          type: string
+        description: Nom du livreur ou du transporteur
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: refused_return_pending
+        schema:
+          type: string
+          enum:
+          - 'true'
+        description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Client (nom, bout de téléphone) ou vendeur
+      - in: query
+        name: seller
+        schema:
+          type: string
+        description: Identifiant public du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      - in: query
+        name: zone
+        schema:
+          type: string
+          enum:
+          - dakar
+          - outside
+        description: Dakar ou hors Dakar
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MissingItems'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MissingItems'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MissingItems'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrder'
+          description: ''
   /api/v1/admin/orders/{public_id}/mobile-payment:
     post:
       operationId: v1_admin_orders_mobile_payment_create
@@ -2062,6 +2132,51 @@ paths:
               schema:
                 $ref: '#/components/schemas/SellerOrderDetail'
           description: ''
+  /api/v1/seller/orders/{public_id}/missing-choice:
+    post:
+      operationId: v1_seller_orders_missing_choice_create
+      description: 'DEC-99 : produit manquant, le vendeur envoie le reste ou annule
+        toute la commande.'
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou téléphone du client
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MissingChoice'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MissingChoice'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MissingChoice'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SellerOrderDetail'
+          description: ''
   /api/v1/seller/orders/quote:
     post:
       operationId: v1_seller_orders_quote_create
@@ -2389,6 +2504,10 @@ components:
         can_cancel:
           type: boolean
           readOnly: true
+        missing_choice_expected:
+          type: boolean
+          description: 'DEC-99 : un produit manque, le vendeur doit choisir la suite.'
+          readOnly: true
         customer:
           type: object
           additionalProperties: {}
@@ -2464,8 +2583,13 @@ components:
           description: Étapes que l'admin peut déclencher depuis l'étape actuelle
             (règles du serveur).
           readOnly: true
+        can_mark_missing:
+          type: boolean
+          description: 'DEC-99 : un manquant se signale avant l''expédition.'
+          readOnly: true
       required:
       - can_cancel
+      - can_mark_missing
       - carrier
       - cash
       - commission
@@ -2476,6 +2600,7 @@ components:
       - id
       - is_partially_delivered
       - items
+      - missing_choice_expected
       - next_steps
       - payments
       - refused_return_pending
@@ -2685,6 +2810,14 @@ components:
       description: |-
         * `visend_courier` - Livreur VISEND
         * `external_carrier` - Transporteur extérieur
+    ChoiceEnum:
+      enum:
+      - send_rest
+      - cancel
+      type: string
+      description: |-
+        * `send_rest` - send_rest
+        * `cancel` - cancel
     Commission:
       type: object
       properties:
@@ -3008,6 +3141,22 @@ components:
         * `wave` - wave
         * `orange_money` - orange_money
         * `cash` - cash
+    MissingChoice:
+      type: object
+      properties:
+        choice:
+          $ref: '#/components/schemas/ChoiceEnum'
+      required:
+      - choice
+    MissingItems:
+      type: object
+      properties:
+        missing:
+          type: array
+          items:
+            $ref: '#/components/schemas/KeptLine'
+      required:
+      - missing
     MobilePayment:
       type: object
       properties:
@@ -3060,6 +3209,10 @@ components:
           maximum: 2147483647
           minimum: 0
           nullable: true
+        quantity_missing:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
         unit_price_xof:
           type: integer
           maximum: 9223372036854775807
@@ -3143,6 +3296,7 @@ components:
       - confirmed
       - preparing
       - shipping
+      - awaiting_seller
       - delivered
       - paid
       - commission_paid
@@ -3155,6 +3309,7 @@ components:
         * `confirmed` - Confirmée
         * `preparing` - En préparation
         * `shipping` - En livraison
+        * `awaiting_seller` - Produit manquant : choix du vendeur
         * `delivered` - Livrée
         * `paid` - Payée
         * `commission_paid` - Commission versée
@@ -3747,6 +3902,10 @@ components:
         can_cancel:
           type: boolean
           readOnly: true
+        missing_choice_expected:
+          type: boolean
+          description: 'DEC-99 : un produit manque, le vendeur doit choisir la suite.'
+          readOnly: true
         customer:
           type: object
           additionalProperties: {}
@@ -3782,6 +3941,7 @@ components:
       - id
       - is_partially_delivered
       - items
+      - missing_choice_expected
       - status_label
       - totals
     SellerOrderCounts:
@@ -3814,6 +3974,10 @@ components:
           readOnly: true
         can_cancel:
           type: boolean
+          readOnly: true
+        missing_choice_expected:
+          type: boolean
+          description: 'DEC-99 : un produit manque, le vendeur doit choisir la suite.'
           readOnly: true
         customer:
           type: object
@@ -3865,6 +4029,7 @@ components:
       - id
       - is_partially_delivered
       - items
+      - missing_choice_expected
       - status_label
       - totals
     SellerProduct:

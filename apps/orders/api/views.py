@@ -19,13 +19,20 @@ from apps.orders.api.serializers import (
 )
 from apps.orders.models import Order
 from apps.orders.services import (
+    SELLER_CHOICES,
     CustomerInfo,
     OrderError,
     OrderLineRequest,
     cancel_order_by_seller,
     create_order,
     quote_order,
+    seller_missing_choice,
 )
+
+
+class MissingChoiceSerializer(serializers.Serializer):
+    choice = serializers.ChoiceField(choices=SELLER_CHOICES)
+
 
 _ERROR_STATUS = {
     "ordering_not_allowed": status.HTTP_403_FORBIDDEN,
@@ -185,6 +192,21 @@ class SellerOrderViewSet(
         order = self.get_object()  # 404 si la commande n'appartient pas au vendeur
         try:
             order = cancel_order_by_seller(request.user.seller_profile, order)
+        except OrderError as exc:
+            return _order_error(request, exc)
+        return Response(SellerOrderDetailSerializer(order).data)
+
+    @extend_schema(request=MissingChoiceSerializer, responses=SellerOrderDetailSerializer)
+    @action(detail=True, methods=["post"], url_path="missing-choice")
+    def missing_choice(self, request, public_id=None):
+        """DEC-99 : produit manquant, le vendeur envoie le reste ou annule toute la commande."""
+        order = self.get_object()
+        payload = MissingChoiceSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            order = seller_missing_choice(
+                request.user.seller_profile, order, payload.validated_data["choice"]
+            )
         except OrderError as exc:
             return _order_error(request, exc)
         return Response(SellerOrderDetailSerializer(order).data)

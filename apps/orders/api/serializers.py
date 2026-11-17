@@ -96,6 +96,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
             "product_name",
             "quantity",
             "quantity_kept",
+            "quantity_missing",
             "unit_price_xof",
             "unit_commission_xof",
         ]
@@ -119,6 +120,7 @@ class SellerOrderSerializer(serializers.ModelSerializer):
             "status_label",
             "is_partially_delivered",
             "can_cancel",
+            "missing_choice_expected",
             "customer",
             "delivery",
             "items",
@@ -131,6 +133,12 @@ class SellerOrderSerializer(serializers.ModelSerializer):
 
     def get_can_cancel(self, order) -> bool:
         return order.status in SELLER_CANCELLABLE
+
+    missing_choice_expected = serializers.SerializerMethodField()
+
+    def get_missing_choice_expected(self, order) -> bool:
+        """DEC-99 : un produit manque, le vendeur doit choisir la suite."""
+        return order.status == Order.Status.AWAITING_SELLER
 
     def get_customer(self, order) -> dict:
         return {
@@ -161,7 +169,7 @@ class SellerOrderSerializer(serializers.ModelSerializer):
         delivered = bool(items) and all(i.quantity_kept is not None for i in items)
 
         def units(item):
-            return item.quantity_kept if delivered else item.quantity
+            return item.quantity_kept if delivered else item.effective_quantity
 
         products = sum(i.unit_price_xof * units(i) for i in items)
         return {

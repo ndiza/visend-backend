@@ -89,11 +89,11 @@ def _checked_kept(order: Order, kept: dict[UUID, int]) -> dict:
             {"products": [str(p) for p in items]},
         )
     for public_id, quantity in kept.items():
-        if not 0 <= quantity <= items[public_id].quantity:
+        if not 0 <= quantity <= items[public_id].effective_quantity:
             raise OrderError(
                 "invalid_kept_quantity",
                 "Quantité gardée impossible.",
-                {"product": str(public_id), "ordered": items[public_id].quantity},
+                {"product": str(public_id), "ordered": items[public_id].effective_quantity},
             )
     return items
 
@@ -140,7 +140,7 @@ def confirm_refused_return(order: Order, *, admin) -> Order:
                 "no_refused_items", "Cette commande n'a pas de produits refusés à la livraison."
             )
         for item in order.items.order_by("product_id"):
-            refused = item.quantity - item.quantity_kept
+            refused = item.effective_quantity - item.quantity_kept
             if refused:
                 Product.objects.filter(pk=item.product_id).update(
                     stock_available=F("stock_available") + refused

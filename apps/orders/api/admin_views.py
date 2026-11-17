@@ -34,6 +34,7 @@ from apps.orders.services import (
     ALLOWED_TRANSITIONS,
     OrderError,
     cancel_order_by_admin,
+    mark_missing_items,
     transition,
 )
 
@@ -67,9 +68,9 @@ def _money_and_stock_details(action_name: str, order) -> dict:
     if action_name == "order.refused_returned":
         return {
             "returned": {
-                i.product.name: i.quantity - i.quantity_kept
+                i.product.name: i.effective_quantity - i.quantity_kept
                 for i in items
-                if i.quantity_kept is not None and i.quantity > i.quantity_kept
+                if i.quantity_kept is not None and i.effective_quantity > i.quantity_kept
             }
         }
     return {}
@@ -94,7 +95,14 @@ class AdminOrderSerializer(SellerOrderDetailSerializer):
             "cash",
             "payments",
             "next_steps",
+            "can_mark_missing",
         ]
+
+    can_mark_missing = serializers.SerializerMethodField()
+
+    def get_can_mark_missing(self, order) -> bool:
+        """DEC-99 : un manquant se signale avant l'expédition."""
+        return order.status in (S.CONFIRMED, S.PREPARING)
 
     def get_seller(self, order) -> dict:
         return {"id": str(order.seller.public_id), "full_name": order.seller.full_name}
@@ -152,6 +160,10 @@ class MobilePaymentSerializer(serializers.Serializer):
     amount_xof = serializers.IntegerField(min_value=1)
 
 
+class MissingItemsSerializer(serializers.Serializer):
+    missing = KeptLineSerializer(many=True, allow_empty=False)
+
+
 class TransitionSerializer(serializers.Serializer):
     to_status = serializers.ChoiceField(sorted(ADMIN_STEPS))
     carrier_kind = serializers.ChoiceField(Order.CarrierKind.choices, required=False)
@@ -205,7 +217,7 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
             # DEC-91 : produits refusés attendus au dépôt.
             queryset = queryset.filter(
                 refused_returned_at__isnull=True,
-                items__quantity_kept__lt=F("items__quantity"),
+                items__quantity_kept__lt=F("items__quantity") - F("items__quantity_missing"),
             ).distinct()
         return queryset
 
@@ -218,6 +230,14 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
         target = payload.validated_data["to_status"]
         before = {"status": order.status}
         kind = payload.validated_data.get("carrier_kind")
+        if S.AWAITING_SELLER in (target, order.status):
+            # DEC-99 : on y entre en signalant les manquants ; seul le vendeur en fait sortir.
+            return error_response(
+                request,
+                400,
+                "seller_choice_pending",
+                "Le vendeur doit choisir : envoyer le reste ou annuler la commande.",
+            )
         if target == S.SHIPPING and not kind:
             return error_response(
                 request,
@@ -321,6 +341,23 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
                 # « Étape : Confirmée » plutôt que « Étape changée » (libellé selon la zone).
                 entry["label"] = f"Étape : {label_for(target, order.is_dakar)}"
         return Response(JournalEntrySerializer(entries, many=True).data)
+
+    @extend_schema(request=MissingItemsSerializer, responses=AdminOrderSerializer)
+    @action(detail=True, methods=["post"], url_path="missing-items")
+    def missing_items(self, request, public_id=None):
+        """DEC-99 : exemplaires introuvables avant l'expédition ; le vendeur choisit la suite."""
+        order = self.get_object()
+        payload = MissingItemsSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        missing: dict = {}
+        for line in payload.validated_data["missing"]:
+            if line["quantity"]:
+                missing[line["product_id"]] = missing.get(line["product_id"], 0) + line["quantity"]
+        try:
+            order = mark_missing_items(order, admin=request.user, missing=missing)
+        except OrderError as exc:
+            return _order_error(request, exc)
+        return Response(AdminOrderSerializer(order).data)
 
     @extend_schema(request=None, responses=AdminOrderSerializer)
     @action(detail=True, methods=["post"], url_path="refused-return")
