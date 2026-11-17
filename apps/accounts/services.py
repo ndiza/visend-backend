@@ -63,8 +63,10 @@ def _hash_code(seller_id: int, code: str) -> str:
 
 
 def register_seller(
-    *, full_name: str, phone: str, legal_status: str, password: str
+    *, full_name: str, phone: str, legal_status: str, password: str, accept_terms: bool
 ) -> SellerProfile:
+    if accept_terms is not True:  # DEC-90 : case obligatoire
+        raise AccountError("terms_required", "Acceptez les conditions d'utilisation.")
     phone = normalize_phone(phone)
     if legal_status not in SellerProfile.LegalStatus.values:
         raise AccountError("invalid_legal_status", "Statut juridique invalide.")
@@ -80,7 +82,11 @@ def register_seller(
                 role=User.Role.SELLER,  # jamais admin
             )
             seller = SellerProfile.objects.create(
-                user=user, full_name=full_name, legal_status=legal_status, phone=phone
+                user=user,
+                full_name=full_name,
+                legal_status=legal_status,
+                phone=phone,
+                terms_accepted_at=timezone.now(),
             )
     except IntegrityError as exc:
         raise AccountError("phone_taken", "Ce numéro est déjà utilisé.") from exc

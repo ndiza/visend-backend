@@ -20,6 +20,7 @@ SIGNUP = {
     "phone": "77 000 00 01",
     "legal_status": "individual",
     "password": "Un-mot-de-passe-solide-2026",
+    "accept_terms": True,
 }
 
 
@@ -102,6 +103,43 @@ def test_an_invalid_phone_is_refused(phone):
     response = APIClient().post("/api/v1/auth/signup", {**SIGNUP, "phone": phone}, format="json")
 
     assert response.json()["error"]["code"] == "invalid_phone"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("accept", [False, None])
+def test_signup_requires_accepting_the_terms(accept):
+    payload = (
+        {**SIGNUP, "accept_terms": accept}
+        if accept is not None
+        else {k: v for k, v in SIGNUP.items() if k != "accept_terms"}
+    )
+    response = APIClient().post("/api/v1/auth/signup", payload, format="json")
+
+    assert response.status_code == 400
+    assert SellerProfile.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_signup_records_when_the_terms_were_accepted():
+    APIClient().post("/api/v1/auth/signup", SIGNUP, format="json")
+
+    assert SellerProfile.objects.get().terms_accepted_at is not None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("password", "accepted"),
+    [("Kx7#pQ2m", True), ("Kx7#pQ2", False), ("password", False), ("azerty123", False)],
+)
+def test_password_needs_8_characters_and_must_not_be_common(password, accepted):
+    """DEC-88 : 8 caractères minimum, mots de passe trop courants refusés."""
+    response = APIClient().post(
+        "/api/v1/auth/signup", {**SIGNUP, "password": password}, format="json"
+    )
+
+    assert (response.status_code == 201) is accepted
+    if not accepted:
+        assert response.json()["error"]["code"] == "weak_password"
 
 
 @pytest.mark.django_db

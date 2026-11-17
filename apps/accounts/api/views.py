@@ -95,6 +95,7 @@ class SignupSerializer(serializers.Serializer):
     phone = serializers.CharField(max_length=30)
     legal_status = serializers.ChoiceField(SellerProfile.LegalStatus.choices)
     password = serializers.CharField(write_only=True, max_length=128)
+    accept_terms = serializers.BooleanField(help_text="Case « J'accepte les conditions » (DEC-90)")
 
 
 @method_decorator(csrf_protect, name="dispatch")

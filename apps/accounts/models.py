@@ -67,6 +67,9 @@ class SellerProfile(PublicIdModel, TimeStampedModel):
     legal_status = models.CharField(max_length=16, choices=LegalStatus.choices)
     phone = models.CharField(max_length=20, unique=True)
     phone_verified_at = models.DateTimeField(null=True, blank=True)
+    # DEC-90 : preuve de l'acceptation des conditions d'utilisation à l'inscription.
+    # Vide pour les comptes créés avant cette règle.
+    terms_accepted_at = models.DateTimeField(null=True, blank=True)
     # DEC-75 : accessible uniquement à l'admin, chaque consultation est journalisée (audit).
     id_document = models.FileField(
         storage=_private_storage, upload_to=_id_document_path, blank=True
