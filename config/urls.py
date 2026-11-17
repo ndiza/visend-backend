@@ -2,15 +2,20 @@ from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
+from rest_framework.routers import SimpleRouter
 
 from apps.accounts.api.urls import urlpatterns as account_urls
 from apps.catalog.api.urls import urlpatterns as catalog_urls
 from apps.commissions.api.urls import urlpatterns as commission_urls
 from apps.core.views import healthz
+from apps.logistics.api.admin_views import AdminCityViewSet
 from apps.logistics.api.views import SellerDeliveryCityListView
 from apps.orders.api.urls import urlpatterns as order_urls
 from apps.subscriptions.api.admin_views import AdminPlansView, AdminSellerSubscriptionsView
 from apps.subscriptions.api.views import SellerAccessView
+
+city_router = SimpleRouter(trailing_slash=False, use_regex_path=False)
+city_router.register("admin/cities", AdminCityViewSet, basename="admin-city")
 
 # Endpoints métier (docs/api/api-specification.md).
 api_v1: list = [
@@ -30,6 +35,7 @@ api_v1: list = [
     *catalog_urls,
     *order_urls,
     *commission_urls,
+    *city_router.urls,
 ]
 
 urlpatterns = [

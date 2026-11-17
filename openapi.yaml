@@ -3,6 +3,125 @@ info:
   title: VISEND API
   version: 0.1.0
 paths:
+  /api/v1/admin/cities:
+    get:
+      operationId: v1_admin_cities_list
+      description: 'Les villes ne se suppriment pas (commandes passées) : on les désactive.'
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAdminCityList'
+          description: ''
+    post:
+      operationId: v1_admin_cities_create
+      description: 'Les villes ne se suppriment pas (commandes passées) : on les désactive.'
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCity'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AdminCity'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AdminCity'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCity'
+          description: ''
+  /api/v1/admin/cities/{id}:
+    patch:
+      operationId: v1_admin_cities_partial_update
+      description: 'Les villes ne se suppriment pas (commandes passées) : on les désactive.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminCity'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminCity'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminCity'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCity'
+          description: ''
+  /api/v1/admin/cities/{id}/journal:
+    get:
+      operationId: v1_admin_cities_journal_list
+      description: 'Les villes ne se suppriment pas (commandes passées) : on les désactive.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: Un numéro de page de l'ensemble des résultats.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Nombre de résultats à retourner par page.
+        schema:
+          type: integer
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedJournalEntryList'
+          description: ''
   /api/v1/admin/commissions:
     get:
       operationId: v1_admin_commissions_list
@@ -2163,6 +2282,32 @@ components:
       - months
       - reference
       - start
+    AdminCity:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+        is_dakar:
+          type: boolean
+        transport_fee_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        is_active:
+          type: boolean
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - id
+      - name
+      - updated_at
     AdminMedia:
       type: object
       properties:
@@ -2958,6 +3103,29 @@ components:
         * `refused` - Refus total
         * `unreachable` - Client absent ou injoignable
         * `other` - Autre
+    PaginatedAdminCityList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminCity'
     PaginatedAdminOrderList:
       type: object
       required:
@@ -3188,6 +3356,28 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/StockMovement'
+    PatchedAdminCity:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+        is_dakar:
+          type: boolean
+        transport_fee_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        is_active:
+          type: boolean
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
     PatchedAdminProduct:
       type: object
       properties:
