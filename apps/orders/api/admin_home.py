@@ -95,6 +95,8 @@ class _Month(serializers.Serializer):
     subscriptions_xof = serializers.IntegerField()
     transport_xof = serializers.IntegerField()
     margin_xof = serializers.IntegerField(allow_null=True)
+    return_costs_xof = serializers.IntegerField()
+    deductions_recovered_xof = serializers.IntegerField()
     missing_purchase_price = serializers.ListField(child=serializers.CharField())
 
 

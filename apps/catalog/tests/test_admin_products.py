@@ -14,6 +14,7 @@ PRODUCT = {
     "description": "Écran couleur.",
     "price_xof": 25_000,
     "commission_xof": 5_000,
+    "purchase_price_xof": 14_000,
 }
 
 
@@ -158,3 +159,24 @@ def test_sellers_cannot_use_the_admin_catalogue(seller, seller_client, created):
         ).status_code
         == 403
     )
+
+
+def test_dec108_purchase_price_is_required_on_create_and_update(admin):
+    without = {k: v for k, v in PRODUCT.items() if k != "purchase_price_xof"}
+
+    refused = admin.post(URL, without, format="json")
+    assert refused.status_code == 400
+    assert not Product.objects.exists()
+
+    legacy = Product.objects.create(**without, stock_available=0)  # produit d'avant la règle
+    blocked = admin.patch(f"{URL}/{legacy.public_id}", {"name": "Autre"}, format="json")
+    assert blocked.status_code == 400
+    legacy.refresh_from_db()
+    assert legacy.name == "Montre connectée"
+
+    ok = admin.patch(
+        f"{URL}/{legacy.public_id}", {"name": "Autre", "purchase_price_xof": 12_000}, format="json"
+    )
+    assert ok.json()["purchase_price_xof"] == 12_000
+    zero = admin.patch(f"{URL}/{legacy.public_id}", {"purchase_price_xof": 0}, format="json")
+    assert zero.status_code == 400

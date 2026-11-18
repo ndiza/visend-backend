@@ -36,6 +36,7 @@ def test_two_sellers_cannot_both_get_the_last_unit(make_ordering_seller, dakar):
                 lines=[OrderLineRequest(product.public_id, 1)],
                 customer=CustomerInfo("Client", "+221770000001", "Adresse", "Repère"),
                 delivery_city_id=dakar.id,
+                client_confirmed=True,
             )
             outcomes.append("created")
         except OrderError as exc:

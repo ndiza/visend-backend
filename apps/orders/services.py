@@ -15,6 +15,7 @@ from uuid import UUID
 
 from django.db import IntegrityError, transaction
 from django.db.models import F
+from django.utils import timezone
 
 from apps.accounts.models import SellerProfile
 from apps.catalog.models import Product
@@ -183,8 +184,15 @@ def create_order(
     lines: list[OrderLineRequest],
     customer: CustomerInfo,
     delivery_city_id: int,
+    client_confirmed: bool,
     idempotency_key: UUID | None = None,
 ) -> CreateOrderResult:
+    # DEC-104, DEC-110 : le vendeur a appelé son client, qui confirme. Pas d'étape séparée.
+    if client_confirmed is not True:
+        raise OrderError(
+            "client_confirmation_required",
+            "Appelez le client et cochez « J'ai appelé le client, il confirme ».",
+        )
     if idempotency_key is not None:
         existing = Order.objects.filter(seller=seller, idempotency_key=idempotency_key).first()
         if existing is not None:
@@ -242,6 +250,7 @@ def create_order(
                 is_dakar=city.is_dakar,
                 transport_fee_xof=transport_fee_for(city),
                 idempotency_key=idempotency_key,
+                client_confirmed_at=timezone.now(),
             )
             for line in lines:
                 product = products[line.product_public_id]

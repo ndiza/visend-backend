@@ -54,6 +54,7 @@ def shipped(seller, admin_user, dakar):
             lines=[OrderLineRequest(p.public_id, q) for p, q in lines],
             customer=CustomerInfo("Awa", "+221770000001", "Médina", "Mosquée"),
             delivery_city_id=city.id,
+            client_confirmed=True,
         ).order
         order.carrier_kind = "visend_courier"
         order.save()

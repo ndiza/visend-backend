@@ -2647,6 +2647,10 @@ components:
           type: string
           format: date-time
           readOnly: true
+        client_confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
         history:
           type: array
           items:
@@ -2744,9 +2748,7 @@ components:
           format: int64
         purchase_price_xof:
           type: integer
-          maximum: 9223372036854775807
-          minimum: 0
-          format: int64
+          minimum: 1
           nullable: true
         stock_available:
           type: integer
@@ -3320,7 +3322,11 @@ components:
           $ref: '#/components/schemas/CustomerInput'
         delivery_city_id:
           type: integer
+        client_confirmed:
+          type: boolean
+          description: '« J''ai appelé le client, il confirme » : obligatoire (DEC-110)'
       required:
+      - client_confirmed
       - customer
       - delivery_city_id
       - items
@@ -3761,9 +3767,7 @@ components:
           format: int64
         purchase_price_xof:
           type: integer
-          maximum: 9223372036854775807
-          minimum: 0
-          format: int64
+          minimum: 1
           nullable: true
         stock_available:
           type: integer
@@ -4107,6 +4111,10 @@ components:
           type: string
           format: date-time
           readOnly: true
+        client_confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
       required:
       - can_cancel
       - code
@@ -4184,6 +4192,10 @@ components:
           type: string
           format: date-time
           readOnly: true
+        client_confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
         history:
           type: array
           items:
@@ -4452,13 +4464,19 @@ components:
         margin_xof:
           type: integer
           nullable: true
+        return_costs_xof:
+          type: integer
+        deductions_recovered_xof:
+          type: integer
         missing_purchase_price:
           type: array
           items:
             type: string
       required:
+      - deductions_recovered_xof
       - margin_xof
       - missing_purchase_price
+      - return_costs_xof
       - sales_xof
       - subscriptions_xof
       - transport_xof

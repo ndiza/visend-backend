@@ -48,6 +48,8 @@ def test_dakar_sales_and_margin_count_only_kept_and_paid_products(admin_client, 
         "subscriptions_xof": 0,
         "transport_xof": 0,  # gratuit dans Dakar
         "margin_xof": (15_000 - 8_000 - 3_000) * 2,  # le sac refusé ne compte pas
+        "return_costs_xof": 0,
+        "deductions_recovered_xof": 0,
         "missing_purchase_price": [],
     }
 
@@ -153,3 +155,38 @@ def test_low_stock_threshold_is_an_admin_setting(admin_client, admin_user, watch
 
 def _names(client):
     return [p["name"] for p in client.get("/api/v1/admin/indicators").json()["low_stock"]]
+
+
+def test_dec109_return_costs_and_recovered_deductions_are_separate_lines(
+    admin_client, shipped, priced, thies, seller
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.accounts.models import SellerProfile
+
+    watch, _ = priced
+    # Vendeur inscrit il y a plus de 3 mois : le refus lui est retenu (DEC-84, DEC-85).
+    SellerProfile.objects.filter(pk=seller.pk).update(
+        created_at=timezone.now() - timedelta(days=120)
+    )
+    refused = shipped([(watch, 1)], city=thies)
+    admin_client.post(
+        f"{ORDERS}/{refused.public_id}/delivery", {"outcome": "refused"}, format="json"
+    )
+    month = _month(admin_client)
+    assert (month["return_costs_xof"], month["deductions_recovered_xof"]) == (5_000, 0)
+
+    paid = shipped([(watch, 1)], city=thies)
+    _deliver(admin_client, paid, [(watch, 1)])
+    admin_client.post(
+        f"{ORDERS}/{paid.public_id}/mobile-payment",
+        {"wallet": "wave", "provider_reference": "WV-R1", "amount_xof": 17_500},
+        format="json",
+    )
+
+    month = _month(admin_client)
+    # Commission de 3 000 entièrement retenue sur les 5 000 dus.
+    assert (month["return_costs_xof"], month["deductions_recovered_xof"]) == (5_000, 3_000)
+    assert month["margin_xof"] == 15_000 - 8_000 - 3_000  # la marge ne change pas (DEC-106)

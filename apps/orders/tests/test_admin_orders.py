@@ -40,6 +40,7 @@ def make_order(make_ordering_seller, watch, dakar):
             lines=[OrderLineRequest(watch.public_id, 1)],
             customer=CustomerInfo("Awa", "+221770000001", "Médina", "Mosquée"),
             delivery_city_id=city.id,
+            client_confirmed=True,
         ).order
 
     return _make

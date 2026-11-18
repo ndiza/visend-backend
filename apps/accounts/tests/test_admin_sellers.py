@@ -148,6 +148,7 @@ def test_dec85_the_admin_sees_the_refusal_rate(
             lines=[OrderLineRequest(product.public_id, 1)],
             customer=CustomerInfo("Client", "+221770000001", "Adresse", "Repère"),
             delivery_city_id=dakar.id,
+            client_confirmed=True,
         ).order
         for _ in range(4)
     ]

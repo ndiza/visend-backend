@@ -160,6 +160,7 @@ class SellerOrderViewSet(
                 lines=[OrderLineRequest(i["product_id"], i["quantity"]) for i in data["items"]],
                 customer=CustomerInfo(**data["customer"]),
                 delivery_city_id=data["delivery_city_id"],
+                client_confirmed=data["client_confirmed"],
                 idempotency_key=key,
             )
         except OrderError as exc:

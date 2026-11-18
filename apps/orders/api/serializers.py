@@ -43,6 +43,9 @@ class OrderCreateSerializer(serializers.Serializer):
     items = OrderLineInputSerializer(many=True, allow_empty=False)
     customer = CustomerInputSerializer()
     delivery_city_id = serializers.IntegerField()
+    client_confirmed = serializers.BooleanField(
+        help_text="« J'ai appelé le client, il confirme » : obligatoire (DEC-110)"
+    )
 
 
 class OrderQuoteInputSerializer(serializers.Serializer):
@@ -127,6 +130,7 @@ class SellerOrderSerializer(serializers.ModelSerializer):
             "items",
             "totals",
             "created_at",
+            "client_confirmed_at",
         ]
 
     def get_status_label(self, order) -> str:

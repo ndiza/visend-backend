@@ -23,6 +23,7 @@ def _payload(city, *lines):
             "preferred_delivery_slot": "Après 17 h",
         },
         "delivery_city_id": city.id,
+        "client_confirmed": True,
     }
 
 
@@ -207,3 +208,27 @@ def test_delivery_cities_list_dakar_first_with_fees(client, dakar, thies):
     cities = client.get("/api/v1/seller/delivery-cities").json()
 
     assert [(c["name"], c["transport_fee_xof"]) for c in cities] == [("Dakar", 0), ("Thiès", 2_500)]
+
+
+def test_dec110_the_seller_must_confirm_having_called_the_client(client, watch, dakar):
+    payload = _payload(dakar, (watch, 1))
+    payload["client_confirmed"] = False
+
+    refused = client.post(URL, payload, format="json")
+    missing = client.post(
+        URL, {k: v for k, v in payload.items() if k != "client_confirmed"}, format="json"
+    )
+
+    assert refused.json()["error"]["code"] == "client_confirmation_required"
+    assert missing.status_code == 400
+    assert not Order.objects.exists()
+    watch.refresh_from_db()
+    assert watch.stock_available == 5  # rien n'est réservé
+
+
+def test_dec110_the_confirmation_date_is_recorded(client, watch, dakar):
+    body = client.post(URL, _payload(dakar, (watch, 1)), format="json").json()
+
+    order = Order.objects.get(public_id=body["id"])
+    assert order.client_confirmed_at is not None
+    assert body["client_confirmed_at"] is not None

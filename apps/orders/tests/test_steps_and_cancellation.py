@@ -41,6 +41,7 @@ def order(seller, watch, dakar):
         lines=[OrderLineRequest(watch.public_id, 2)],
         customer=CustomerInfo("Awa", "+221770000001", "Médina", "Mosquée"),
         delivery_city_id=dakar.id,
+        client_confirmed=True,
     ).order
 
 
@@ -162,6 +163,7 @@ def test_dec48_the_delivered_label_depends_on_the_zone(
         lines=[OrderLineRequest(watch.public_id, 1)],
         customer=CustomerInfo("Awa", "+221770000001", "Médina", "Mosquée"),
         delivery_city_id=thies.id,
+        client_confirmed=True,
     ).order
     for step in ("confirmed", "preparing", "shipping", "delivered"):
         transition(outside, step, actor=admin_user)
@@ -201,6 +203,7 @@ def test_status_filter(order, seller, seller_client, watch, dakar):
         lines=[OrderLineRequest(watch.public_id, 1)],
         customer=CustomerInfo("Awa", "+221770000001", "Médina", "Mosquée"),
         delivery_city_id=dakar.id,
+        client_confirmed=True,
     ).order
     transition(cancelled, Order.Status.CANCELLED, actor=seller.user)
 

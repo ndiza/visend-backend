@@ -9,6 +9,8 @@ from datetime import datetime
 
 from django.utils import timezone
 
+from apps.commissions.models import Commission
+from apps.logistics.models import DeliveryAttempt
 from apps.orders.models import Order, OrderItem, OrderStatusEvent
 from apps.subscriptions.models import SubscriptionPayment
 
@@ -19,6 +21,11 @@ class MonthFinance:
     subscriptions_xof: int  # abonnements encaissés
     transport_xof: int  # transport encaissé hors de Dakar : reversé, pas un revenu VISEND
     margin_xof: int | None  # None si un prix d'achat manque : jamais de marge fausse
+    # DEC-109 : refus total hors de Dakar, aller-retour payé par VISEND (2 × tarif, DEC-85),
+    # compté le mois du refus, que le vendeur soit ou non dans ses 3 premiers mois.
+    return_costs_xof: int = 0
+    # DEC-109 : retenues prises sur les commissions créées dans le mois (DEC-85).
+    deductions_recovered_xof: int = 0
     missing_purchase_price: list[str] = field(default_factory=list)
 
 
@@ -69,10 +76,30 @@ def month_finance(now: datetime | None = None) -> MonthFinance:
             status="succeeded", paid_at__gte=start, paid_at__lt=end
         ).values_list("amount_xof", flat=True)
     )
+    refused_ids = (
+        DeliveryAttempt.objects.filter(
+            outcome=DeliveryAttempt.Outcome.REFUSED, created_at__gte=start, created_at__lt=end
+        )
+        .values_list("order_id", flat=True)
+        .distinct()
+    )
+    return_costs = sum(
+        2 * fee
+        for fee in Order.objects.filter(pk__in=refused_ids, is_dakar=False).values_list(
+            "transport_fee_xof", flat=True
+        )
+    )
+    deductions = sum(
+        Commission.objects.filter(created_at__gte=start, created_at__lt=end).values_list(
+            "deducted_xof", flat=True
+        )
+    )
     return MonthFinance(
         sales_xof=sales,
         subscriptions_xof=subscriptions,
         transport_xof=transport,
         margin_xof=None if missing else margin,
+        return_costs_xof=return_costs,
+        deductions_recovered_xof=deductions,
         missing_purchase_price=sorted(missing),
     )

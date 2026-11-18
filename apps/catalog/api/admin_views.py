@@ -58,6 +58,16 @@ class AdminProductSerializer(serializers.ModelSerializer):
     visible_from_level = serializers.SerializerMethodField(
         help_text="Plus petit niveau qui voit ce produit (commission ≤ prix du niveau), ou null"
     )
+    # DEC-108 : prix d'achat obligatoire à la création et à chaque modification.
+    purchase_price_xof = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+
+    def validate(self, attrs):
+        price = attrs.get("purchase_price_xof", getattr(self.instance, "purchase_price_xof", None))
+        if price is None:
+            raise serializers.ValidationError(
+                {"purchase_price_xof": "Indiquez le prix d'achat, en F CFA."}
+            )
+        return attrs
 
     class Meta:
         model = Product

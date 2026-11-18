@@ -74,6 +74,8 @@ class Order(PublicIdModel, TimeStampedModel):
     # DEC-91 : en cas de livraison partielle, les produits refusés ne reviennent en stock
     # qu'une fois revenus au dépôt, confirmé par l'admin à cette date.
     refused_returned_at = models.DateTimeField(null=True, blank=True)
+    # DEC-110 : le vendeur a coché « J'ai appelé le client, il confirme » à la saisie.
+    client_confirmed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
