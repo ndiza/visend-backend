@@ -1,7 +1,11 @@
 from django.urls import path
 from rest_framework.routers import SimpleRouter
 
-from apps.catalog.api.admin_views import AdminMediaView, AdminProductViewSet
+from apps.catalog.api.admin_views import (
+    AdminCatalogSettingsView,
+    AdminMediaView,
+    AdminProductViewSet,
+)
 from apps.catalog.api.views import SellerMediaDownloadView, SellerProductViewSet
 
 router = SimpleRouter(trailing_slash=False, use_regex_path=False)
@@ -9,6 +13,9 @@ router.register("seller/products", SellerProductViewSet, basename="seller-produc
 router.register("admin/products", AdminProductViewSet, basename="admin-product")
 
 urlpatterns = [
+    path(
+        "admin/settings/catalog", AdminCatalogSettingsView.as_view(), name="admin-catalog-settings"
+    ),
     *router.urls,
     path(
         "seller/products/<uuid:public_id>/media/<uuid:media_id>/download",

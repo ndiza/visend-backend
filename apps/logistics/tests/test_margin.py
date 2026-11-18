@@ -1,0 +1,155 @@
+"""Chiffre d'affaires et marge du mois (DEC-105, DEC-106) : argent, tests obligatoires."""
+
+import pytest
+from rest_framework.test import APIClient
+
+from apps.audit.models import AuditEvent
+from apps.catalog.models import CatalogSettings
+
+ORDERS = "/api/v1/admin/orders"
+
+
+def _deliver(client, order, kept, amount=None):
+    payload = {
+        "outcome": "delivered",
+        "kept": [{"product_id": str(p.public_id), "quantity": q} for p, q in kept],
+    }
+    if amount is not None:
+        payload["amount_collected_xof"] = amount
+    assert (
+        client.post(f"{ORDERS}/{order.public_id}/delivery", payload, format="json").status_code
+        == 200
+    )
+
+
+def _month(client):
+    return client.get("/api/v1/admin/indicators").json()["month"]
+
+
+@pytest.fixture
+def priced(watch, bag):
+    watch.purchase_price_xof = 8_000  # vente 15 000, commission 3 000
+    watch.save()
+    bag.purchase_price_xof = 10_000  # vente 22 000, commission 7 500
+    bag.save()
+    return watch, bag
+
+
+def test_dakar_sales_and_margin_count_only_kept_and_paid_products(admin_client, shipped, priced):
+    watch, bag = priced
+    order = shipped([(watch, 2), (bag, 1)])
+    _deliver(admin_client, order, [(watch, 2), (bag, 0)], amount=30_000)
+    assert _month(admin_client)["sales_xof"] == 0  # livrée mais espèces pas encore remises
+
+    admin_client.post(f"{ORDERS}/{order.public_id}/cash-remittance")
+
+    assert _month(admin_client) == {
+        "sales_xof": 30_000,
+        "subscriptions_xof": 0,
+        "transport_xof": 0,  # gratuit dans Dakar
+        "margin_xof": (15_000 - 8_000 - 3_000) * 2,  # le sac refusé ne compte pas
+        "missing_purchase_price": [],
+    }
+
+
+def test_outside_dakar_transport_is_shown_apart_and_not_in_margin(
+    admin_client, shipped, priced, thies
+):
+    watch, _ = priced
+    order = shipped([(watch, 1)], city=thies)
+    _deliver(admin_client, order, [(watch, 1)])
+    admin_client.post(
+        f"{ORDERS}/{order.public_id}/mobile-payment",
+        {"wallet": "wave", "provider_reference": "WV-M1", "amount_xof": 17_500},
+        format="json",
+    )
+
+    month = _month(admin_client)
+
+    assert (month["sales_xof"], month["transport_xof"], month["margin_xof"]) == (
+        15_000,
+        2_500,
+        4_000,
+    )
+
+
+def test_a_missing_purchase_price_shows_no_margin_at_all(admin_client, shipped, priced):
+    watch, bag = priced
+    bag.purchase_price_xof = None
+    bag.save()
+    order = shipped([(watch, 1), (bag, 1)])
+    _deliver(admin_client, order, [(watch, 1), (bag, 1)], amount=37_000)
+    admin_client.post(f"{ORDERS}/{order.public_id}/cash-remittance")
+
+    month = _month(admin_client)
+
+    assert month["margin_xof"] is None  # jamais une marge partielle présentée comme exacte
+    assert month["missing_purchase_price"] == ["Sac"]
+    assert month["sales_xof"] == 37_000
+
+
+def test_the_purchase_price_is_frozen_when_the_order_is_placed(admin_client, shipped, priced):
+    watch, _ = priced
+    order = shipped([(watch, 1)])
+    watch.purchase_price_xof = 12_000  # changé après la commande
+    watch.save()
+    _deliver(admin_client, order, [(watch, 1)], amount=15_000)
+    admin_client.post(f"{ORDERS}/{order.public_id}/cash-remittance")
+
+    assert _month(admin_client)["margin_xof"] == 15_000 - 8_000 - 3_000
+
+
+def test_subscriptions_are_a_separate_amount(admin_client, seller):
+    admin_client.post(
+        f"/api/v1/admin/sellers/{seller.public_id}/subscriptions",
+        {"level": 2, "months": 2, "start": "now", "method": "wave", "reference": "ABO-M1"},
+        format="json",
+    )
+
+    month = _month(admin_client)
+
+    assert month["subscriptions_xof"] == 2 * 14_900
+    assert month["sales_xof"] == 0
+
+
+def test_sellers_never_see_the_purchase_price(admin_client, shipped, priced, seller):
+    watch, _ = priced
+    order = shipped([(watch, 1)])
+    client = APIClient()
+    client.force_login(seller.user)
+
+    responses = [
+        client.get("/api/v1/seller/products"),
+        client.get(f"/api/v1/seller/products/{watch.public_id}"),
+        client.get(f"/api/v1/seller/orders/{order.public_id}"),
+        client.get("/api/v1/seller/orders"),
+    ]
+
+    for response in responses:
+        assert response.status_code == 200
+        assert "purchase" not in response.content.decode()
+    admin = admin_client.get(f"/api/v1/admin/products/{watch.public_id}").json()
+    assert admin["purchase_price_xof"] == 8_000
+
+
+def test_low_stock_threshold_is_an_admin_setting(admin_client, admin_user, watch, bag, seller):
+    assert CatalogSettings.current().low_stock_threshold == 5
+    # watch : 10 en stock, bag : 10 en stock (fixtures), moins ce que d'autres tests réservent
+    assert _names(admin_client) == []
+
+    admin_client.put("/api/v1/admin/settings/catalog", {"low_stock_threshold": 10}, format="json")
+
+    assert sorted(_names(admin_client)) == ["Montre", "Sac"]
+    event = AuditEvent.objects.get(action="settings.catalog.updated")
+    assert (event.actor, event.before, event.after) == (
+        admin_user,
+        {"low_stock_threshold": 5},
+        {"low_stock_threshold": 10},
+    )
+    client = APIClient()
+    client.force_login(seller.user)
+    assert client.get("/api/v1/admin/settings/catalog").status_code == 403
+
+
+def _names(client):
+    return [p["name"] for p in client.get("/api/v1/admin/indicators").json()["low_stock"]]

@@ -55,11 +55,8 @@ def test_today_by_status_lowest_stock_and_refusal_rates(admin, make_order, produ
         "paid": 1,
         "delivery_failed": 1,
     }
-    assert body["lowest_stock"][0] == {
-        "id": str(product.public_id),
-        "name": product.name,
-        "stock_available": product.stock_available,
-    }
+    assert body["low_stock_threshold"] == 5
+    assert body["low_stock"] == []  # 10 en stock : au-dessus du seuil
     assert body["refusal_rates"] == [
         {
             "seller_id": str(seller.public_id),
@@ -69,7 +66,6 @@ def test_today_by_status_lowest_stock_and_refusal_rates(admin, make_order, produ
             "refusal_rate_percent": 50,
         }
     ]
-    assert "revenue" not in body and "margin" not in body  # PD-50 non décidée
 
 
 def test_subscriptions_expiring_within_3_days_unless_already_extended(
@@ -114,9 +110,26 @@ def test_seller_indicators_count_only_their_own_orders(
         "orders_attempted": 3,
         "orders_delivered": 2,
         "delivery_success_percent": 67,
+        "last_30_days_attempted": 3,
+        "last_30_days_delivered": 2,
+        "last_30_days_success_percent": 67,
         "subscription_days_left": 10,
     }
 
 
 def test_sellers_cannot_read_admin_indicators(seller, seller_client):
     assert seller_client(seller).get("/api/v1/admin/indicators").status_code == 403
+
+
+def test_the_30_day_rate_ignores_older_attempts(make_order, seller, seller_client):
+    from apps.logistics.models import DeliveryAttempt
+
+    _attempt(make_order(), "refused")
+    _attempt(make_order(), "delivered")
+    DeliveryAttempt.objects.filter(outcome="refused").update(
+        created_at=timezone.now() - timedelta(days=40)
+    )
+
+    body = seller_client(seller).get("/api/v1/seller/indicators").json()
+
+    assert (body["delivery_success_percent"], body["last_30_days_success_percent"]) == (50, 100)

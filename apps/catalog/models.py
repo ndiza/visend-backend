@@ -28,6 +28,9 @@ class Product(PublicIdModel, TimeStampedModel):
     description = models.TextField()
     price_xof = models.PositiveBigIntegerField()
     commission_xof = models.PositiveBigIntegerField()
+    # DEC-106 : prix d'achat, connu de l'admin seulement (jamais exposé aux vendeurs).
+    # Vide tant qu'il n'est pas saisi : la marge affiche alors « prix d'achat manquant ».
+    purchase_price_xof = models.PositiveBigIntegerField(null=True, blank=True)
     # Stock disponible, c'est-à-dire non réservé (DEC-66). Modifié uniquement par
     # inventory.services, qui écrit aussi un mouvement de stock.
     stock_available = models.PositiveIntegerField(default=0)
@@ -109,3 +112,18 @@ class ProductMedia(PublicIdModel, TimeStampedModel):
             raise ValidationError(
                 {"file": f"Fichier trop lourd (maximum {max_bytes // 2**20} Mo)."}
             )
+
+
+class CatalogSettings(TimeStampedModel):
+    """Réglages du catalogue modifiables par l'admin (DEC-107). Une seule ligne (pk = 1)."""
+
+    low_stock_threshold = models.PositiveIntegerField(default=5)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(id=1), name="catalog_settings_single_row"),
+        ]
+
+    @classmethod
+    def current(cls) -> "CatalogSettings":
+        return cls.objects.get_or_create(pk=1)[0]

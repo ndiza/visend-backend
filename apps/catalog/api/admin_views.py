@@ -20,14 +20,14 @@ from rest_framework.views import APIView
 from apps.audit.api import JournalEntrySerializer
 from apps.audit.selectors import journal_for
 from apps.audit.services import record
-from apps.catalog.models import Product, ProductMedia
+from apps.catalog.models import CatalogSettings, Product, ProductMedia
 from apps.core.exceptions import error_response
 from apps.core.permissions import IsAdminRole
 from apps.inventory.models import StockMovement
 from apps.inventory.services import StockError, adjust_stock
 from apps.subscriptions.models import SubscriptionPlan
 
-EDITABLE = ("name", "description", "price_xof", "commission_xof", "status")
+EDITABLE = ("name", "description", "price_xof", "commission_xof", "purchase_price_xof", "status")
 
 
 class AdminMediaSerializer(serializers.ModelSerializer):
@@ -67,6 +67,7 @@ class AdminProductSerializer(serializers.ModelSerializer):
             "description",
             "price_xof",
             "commission_xof",
+            "purchase_price_xof",
             "stock_available",
             "status",
             "created_at",
@@ -262,3 +263,38 @@ class AdminMediaView(APIView):
             media.delete()
             record(request.user, "product.media_removed", product, after={"kind": kind})
         return Response(AdminProductSerializer(product).data)
+
+
+class CatalogSettingsSerializer(serializers.Serializer):
+    low_stock_threshold = serializers.IntegerField(min_value=0, max_value=100_000)
+
+
+class AdminCatalogSettingsView(APIView):
+    """Seuil de stock bas, modifiable par l'admin (DEC-107). Changement journalisé."""
+
+    permission_classes = [IsAdminRole]
+
+    @extend_schema(responses=CatalogSettingsSerializer)
+    def get(self, request):
+        return Response(CatalogSettingsSerializer(CatalogSettings.current()).data)
+
+    @extend_schema(request=CatalogSettingsSerializer, responses=CatalogSettingsSerializer)
+    def put(self, request):
+        payload = CatalogSettingsSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        with transaction.atomic():
+            current = CatalogSettings.objects.select_for_update().get(
+                pk=CatalogSettings.current().pk
+            )
+            before = current.low_stock_threshold
+            current.low_stock_threshold = payload.validated_data["low_stock_threshold"]
+            current.save()
+            if before != current.low_stock_threshold:
+                record(
+                    request.user,
+                    "settings.catalog.updated",
+                    current,
+                    before={"low_stock_threshold": before},
+                    after={"low_stock_threshold": current.low_stock_threshold},
+                )
+        return Response(CatalogSettingsSerializer(current).data)

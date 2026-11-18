@@ -251,6 +251,7 @@ def create_order(
                     quantity=line.quantity,
                     unit_price_xof=product.price_xof,
                     unit_commission_xof=product.commission_xof,
+                    unit_purchase_price_xof=product.purchase_price_xof,
                 )
                 Product.objects.filter(pk=product.pk).update(
                     stock_available=F("stock_available") - line.quantity

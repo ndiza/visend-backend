@@ -75,6 +75,7 @@ ADMIN_ROUTES = [
     "/api/v1/admin/plans",
     "/api/v1/admin/journal",
     "/api/v1/admin/indicators",
+    "/api/v1/admin/settings/catalog",
 ]
 
 

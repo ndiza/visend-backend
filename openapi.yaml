@@ -1754,6 +1754,49 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdminSellerDetail'
           description: ''
+  /api/v1/admin/settings/catalog:
+    get:
+      operationId: v1_admin_settings_catalog_retrieve
+      description: Seuil de stock bas, modifiable par l'admin (DEC-107). Changement
+        journalisé.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogSettings'
+          description: ''
+    put:
+      operationId: v1_admin_settings_catalog_update
+      description: Seuil de stock bas, modifiable par l'admin (DEC-107). Changement
+        journalisé.
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CatalogSettings'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CatalogSettings'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CatalogSettings'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogSettings'
+          description: ''
   /api/v1/admin/settings/receiving-accounts:
     get:
       operationId: v1_admin_settings_receiving_accounts_retrieve
@@ -2493,8 +2536,7 @@ components:
       - updated_at
     AdminIndicators:
       type: object
-      description: DEC-103. Chiffre d'affaires et marge absents tant que PD-50 n'est
-        pas décidée.
+      description: DEC-103 à DEC-107.
       properties:
         today_by_status:
           type: array
@@ -2504,10 +2546,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/_Waiting'
-        lowest_stock:
+        low_stock_threshold:
+          type: integer
+        low_stock:
           type: array
           items:
             $ref: '#/components/schemas/_Stock'
+        month:
+          $ref: '#/components/schemas/_Month'
         refusal_rates:
           type: array
           items:
@@ -2518,7 +2564,9 @@ components:
             $ref: '#/components/schemas/_Expiring'
       required:
       - awaiting_seller
-      - lowest_stock
+      - low_stock
+      - low_stock_threshold
+      - month
       - refusal_rates
       - subscriptions_expiring
       - today_by_status
@@ -2694,6 +2742,12 @@ components:
           maximum: 9223372036854775807
           minimum: 0
           format: int64
+        purchase_price_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+          nullable: true
         stock_available:
           type: integer
           readOnly: true
@@ -2881,6 +2935,15 @@ components:
       description: |-
         * `visend_courier` - Livreur VISEND
         * `external_carrier` - Transporteur extérieur
+    CatalogSettings:
+      type: object
+      properties:
+        low_stock_threshold:
+          type: integer
+          maximum: 100000
+          minimum: 0
+      required:
+      - low_stock_threshold
     ChoiceEnum:
       enum:
       - send_rest
@@ -3696,6 +3759,12 @@ components:
           maximum: 9223372036854775807
           minimum: 0
           format: int64
+        purchase_price_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+          nullable: true
         stock_available:
           type: integer
           readOnly: true
@@ -3944,11 +4013,21 @@ components:
         delivery_success_percent:
           type: integer
           nullable: true
+        last_30_days_attempted:
+          type: integer
+        last_30_days_delivered:
+          type: integer
+        last_30_days_success_percent:
+          type: integer
+          nullable: true
         subscription_days_left:
           type: integer
           nullable: true
       required:
       - delivery_success_percent
+      - last_30_days_attempted
+      - last_30_days_delivered
+      - last_30_days_success_percent
       - orders_attempted
       - orders_delivered
       - orders_this_month
@@ -4359,6 +4438,30 @@ components:
       - full_name
       - level
       - seller_id
+    _Month:
+      type: object
+      description: 'DEC-105 : trois montants séparés, sans total. DEC-106 : marge
+        ou prix manquants.'
+      properties:
+        sales_xof:
+          type: integer
+        subscriptions_xof:
+          type: integer
+        transport_xof:
+          type: integer
+        margin_xof:
+          type: integer
+          nullable: true
+        missing_purchase_price:
+          type: array
+          items:
+            type: string
+      required:
+      - margin_xof
+      - missing_purchase_price
+      - sales_xof
+      - subscriptions_xof
+      - transport_xof
     _Refusal:
       type: object
       properties:

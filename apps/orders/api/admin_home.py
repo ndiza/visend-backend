@@ -12,13 +12,14 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import SellerProfile
 from apps.audit.services import record
-from apps.catalog.models import Product
+from apps.catalog.models import CatalogSettings, Product
 from apps.commissions.models import Commission
 from apps.core.permissions import IsAdminRole
 from apps.logistics.models import ReceivingAccounts
 from apps.logistics.selectors import refusal_stats_for
 from apps.orders.api.admin_views import CASH_REMITTANCE_DELAY
 from apps.orders.api.serializers import label_for
+from apps.orders.finance import month_finance
 from apps.orders.models import Order, OrderStatusEvent
 from apps.subscriptions.models import Subscription
 from apps.subscriptions.selectors import _PAID_STATUSES as PAID_STATUSES
@@ -49,7 +50,6 @@ _Counts = inline_serializer(
 
 AWAITING_SELLER_ALERT = timedelta(hours=24)  # DEC-100 : l'admin relance le vendeur
 EXPIRING_WITHIN = timedelta(days=3)  # DEC-103
-LOWEST_STOCK_SHOWN = 5
 
 
 class _Row(serializers.Serializer):
@@ -88,12 +88,24 @@ class _Expiring(serializers.Serializer):
     ends_at = serializers.DateTimeField()
 
 
+class _Month(serializers.Serializer):
+    """DEC-105 : trois montants séparés, sans total. DEC-106 : marge ou prix manquants."""
+
+    sales_xof = serializers.IntegerField()
+    subscriptions_xof = serializers.IntegerField()
+    transport_xof = serializers.IntegerField()
+    margin_xof = serializers.IntegerField(allow_null=True)
+    missing_purchase_price = serializers.ListField(child=serializers.CharField())
+
+
 class AdminIndicatorsSerializer(serializers.Serializer):
-    """DEC-103. Chiffre d'affaires et marge absents tant que PD-50 n'est pas décidée."""
+    """DEC-103 à DEC-107."""
 
     today_by_status = _Row(many=True)
     awaiting_seller = _Waiting(many=True)
-    lowest_stock = _Stock(many=True)
+    low_stock_threshold = serializers.IntegerField()
+    low_stock = _Stock(many=True)
+    month = _Month()
     refusal_rates = _Refusal(many=True)
     subscriptions_expiring = _Expiring(many=True)
 
@@ -164,18 +176,22 @@ def admin_indicators() -> dict:
         for sub in latest
     ]
 
+    threshold = CatalogSettings.current().low_stock_threshold
     return {
         "today_by_status": [
             {"status": status, "label": label, "count": n}
             for (status, label), n in sorted(by_label.items(), key=lambda kv: order_of[kv[0][0]])
         ],
         "awaiting_seller": overdue,
-        "lowest_stock": [
+        "low_stock_threshold": threshold,
+        # DEC-107 : stock bas = au plus le seuil réglé par l'admin.
+        "low_stock": [
             {"id": p.public_id, "name": p.name, "stock_available": p.stock_available}
-            for p in Product.objects.filter(status=Product.Status.PUBLISHED).order_by(
-                "stock_available", "name"
-            )[:LOWEST_STOCK_SHOWN]
+            for p in Product.objects.filter(
+                status=Product.Status.PUBLISHED, stock_available__lte=threshold
+            ).order_by("stock_available", "name")
         ],
+        "month": vars(month_finance(now)),
         "refusal_rates": refusals,
         "subscriptions_expiring": expiring,
     }

@@ -21,6 +21,7 @@ ACTION_LABELS = {
     "settings.receiving_accounts.updated": "Numéros de réception modifiés",
     "subscription.activated": "Abonnement activé ou prolongé",
     "city.created": "Ville ajoutée",
+    "settings.catalog.updated": "Seuil de stock bas modifié",
     "order.items_missing": "Produit manquant signalé",
     "order.seller_choice": "Choix du vendeur après un manquant",
     "product.units_missing": "Exemplaires introuvables (commande)",

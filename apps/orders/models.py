@@ -146,6 +146,9 @@ class OrderItem(models.Model):
     quantity = models.PositiveIntegerField()
     unit_price_xof = models.PositiveBigIntegerField()
     unit_commission_xof = models.PositiveBigIntegerField()
+    # DEC-106 : prix d'achat figé à la commande, comme le prix et la commission. Vide si le
+    # produit n'en avait pas : la marge de cette ligne est alors inconnue (jamais devinée).
+    unit_purchase_price_xof = models.PositiveBigIntegerField(null=True, blank=True)
     quantity_kept = models.PositiveIntegerField(null=True, blank=True)
     # DEC-99 : exemplaires introuvables avant l'expédition. Ils ne sont ni livrés, ni
     # facturés, ni remis en stock (ils n'existent pas).
