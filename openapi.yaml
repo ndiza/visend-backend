@@ -2493,6 +2493,9 @@ components:
           type: string
           format: uuid
           readOnly: true
+        code:
+          type: string
+          readOnly: true
         status:
           $ref: '#/components/schemas/OrderStatusEnum'
         status_label:
@@ -2592,6 +2595,7 @@ components:
       - can_mark_missing
       - carrier
       - cash
+      - code
       - commission
       - created_at
       - customer
@@ -3891,6 +3895,9 @@ components:
           type: string
           format: uuid
           readOnly: true
+        code:
+          type: string
+          readOnly: true
         status:
           $ref: '#/components/schemas/OrderStatusEnum'
         status_label:
@@ -3935,6 +3942,7 @@ components:
           readOnly: true
       required:
       - can_cancel
+      - code
       - created_at
       - customer
       - delivery
@@ -3963,6 +3971,9 @@ components:
         id:
           type: string
           format: uuid
+          readOnly: true
+        code:
+          type: string
           readOnly: true
         status:
           $ref: '#/components/schemas/OrderStatusEnum'
@@ -4021,6 +4032,7 @@ components:
           readOnly: true
       required:
       - can_cancel
+      - code
       - commission
       - created_at
       - customer

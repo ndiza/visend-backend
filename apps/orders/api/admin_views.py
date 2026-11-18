@@ -212,6 +212,9 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
         if search:
             digits = "".join(c for c in search if c.isdigit())
             match = Q(customer_name__icontains=search) | Q(seller__full_name__icontains=search)
+            code = search.upper().removeprefix("VS-").removeprefix("VS")
+            if len(code) >= 4:  # code de commande (DEC-98), avec ou sans « VS- »
+                match |= Q(code__icontains=code)
             if len(digits) >= 4:
                 match |= Q(customer_phone__contains=digits)
             queryset = queryset.filter(match)

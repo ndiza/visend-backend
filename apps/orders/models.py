@@ -7,6 +7,15 @@ from apps.catalog.models import Product
 from apps.core.models import AppendOnlyModel, PublicIdModel, TimeStampedModel
 from apps.logistics.models import DeliveryCity
 
+# Code lisible au téléphone et sur l'étiquette (DEC-98) : sans 0/O ni 1/I/L.
+CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
+
+def new_order_code() -> str:
+    import secrets
+
+    return "VS-" + "".join(secrets.choice(CODE_ALPHABET) for _ in range(6))
+
 
 class Order(PublicIdModel, TimeStampedModel):
     """Commande d'un vendeur pour son client final (DEC-25, DEC-41, DEC-64 à DEC-68).
@@ -14,6 +23,9 @@ class Order(PublicIdModel, TimeStampedModel):
     Les informations du client final sont copiées dans la commande (instantané) : il n'existe
     pas de fichier client partagé entre vendeurs (database-design §5).
     """
+
+    # DEC-98 : code de commande lisible par le livreur, imprimé sur l'étiquette.
+    code = models.CharField(max_length=9, unique=True, default=new_order_code, editable=False)
 
     class Status(models.TextChoices):
         # Étapes vues par le vendeur (DEC-64). Le libellé de « delivered » dépend de la zone :

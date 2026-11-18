@@ -116,6 +116,7 @@ class SellerOrderSerializer(serializers.ModelSerializer):
         model = Order
         fields = [
             "id",
+            "code",
             "status",
             "status_label",
             "is_partially_delivered",
