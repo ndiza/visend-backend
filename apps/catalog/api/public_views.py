@@ -1,0 +1,110 @@
+"""Page publique (SC-01, DEC-79, DEC-81) : niveaux, prix et aperçu de quelques produits.
+
+Sans connexion. Pour chaque produit coché par l'admin : photo, nom, commission et niveau
+requis. Jamais de stock, de prix de vente, de prix d'achat ni de lien de téléchargement.
+"""
+
+import mimetypes
+from pathlib import PurePosixPath
+
+from django.conf import settings
+from django.http import FileResponse, HttpResponse
+from django.urls import reverse
+from django.utils.encoding import escape_uri_path
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.catalog.models import ProductMedia
+from apps.catalog.selectors import public_preview_products
+from apps.core.exceptions import error_response
+from apps.subscriptions.models import SubscriptionPlan
+
+PREVIEW_MAX = 6  # « environ 6 » (DEC-81) : au-delà, les commissions les plus basses d'abord
+
+
+class _Plan(serializers.Serializer):
+    level = serializers.IntegerField()
+    price_xof = serializers.IntegerField()
+
+
+class _PreviewProduct(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    commission_xof = serializers.IntegerField()
+    required_level = serializers.IntegerField()
+    image_url = serializers.CharField(allow_null=True)
+
+
+class PublicHomeSerializer(serializers.Serializer):
+    plans = _Plan(many=True)
+    products = _PreviewProduct(many=True)
+
+
+def _first_image(product) -> ProductMedia | None:
+    return product.media.filter(kind=ProductMedia.Kind.IMAGE).order_by("sort_order", "id").first()
+
+
+class PublicHomeView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+
+    @extend_schema(responses=PublicHomeSerializer)
+    def get(self, request):
+        plans = list(SubscriptionPlan.objects.filter(is_active=True).order_by("level"))
+        products = []
+        for product in public_preview_products():
+            # DEC-21 : niveau requis = plus petit niveau dont le prix couvre la commission.
+            level = next((p.level for p in plans if p.price_xof >= product.commission_xof), None)
+            if level is None:
+                continue  # visible par aucun niveau : ne pas le promettre
+            image = _first_image(product)
+            products.append(
+                {
+                    "id": product.public_id,
+                    "name": product.name,
+                    "commission_xof": product.commission_xof,
+                    "required_level": level,
+                    "image_url": reverse(
+                        "v1:public-product-image", kwargs={"public_id": product.public_id}
+                    )
+                    if image
+                    else None,
+                }
+            )
+            if len(products) == PREVIEW_MAX:
+                break
+        return Response(
+            PublicHomeSerializer(
+                {
+                    "plans": [{"level": p.level, "price_xof": p.price_xof} for p in plans],
+                    "products": products,
+                }
+            ).data
+        )
+
+
+class PublicProductImageView(APIView):
+    """Première photo d'un produit de l'aperçu, affichée dans la page (pas de téléchargement)."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+
+    @extend_schema(responses={(200, "image/*"): bytes})
+    def get(self, request, public_id):
+        product = public_preview_products().filter(public_id=public_id).first()
+        image = _first_image(product) if product else None
+        if image is None:
+            return error_response(request, 404, "not_found", "Image introuvable.")
+        filename = PurePosixPath(image.file.name).name
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        if settings.DEBUG:
+            response = FileResponse(image.file.open("rb"), content_type=content_type)
+        else:
+            response = HttpResponse(content_type=content_type)
+            response["X-Accel-Redirect"] = f"/protected-media/{escape_uri_path(image.file.name)}"
+        response["Content-Disposition"] = "inline"
+        response["Cache-Control"] = "public, max-age=300"
+        return response

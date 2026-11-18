@@ -31,6 +31,8 @@ class Product(PublicIdModel, TimeStampedModel):
     # DEC-106 : prix d'achat, connu de l'admin seulement (jamais exposé aux vendeurs).
     # Vide tant qu'il n'est pas saisi : la marge affiche alors « prix d'achat manquant ».
     purchase_price_xof = models.PositiveBigIntegerField(null=True, blank=True)
+    # DEC-81 : l'admin coche les produits montrés sur la page publique (environ 6).
+    in_public_preview = models.BooleanField(default=False)
     # Stock disponible, c'est-à-dire non réservé (DEC-66). Modifié uniquement par
     # inventory.services, qui écrit aussi un mouvement de stock.
     stock_available = models.PositiveIntegerField(default=0)

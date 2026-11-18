@@ -146,6 +146,12 @@ SPECTACULAR_SETTINGS = {
         "OrderStatusEnum": "apps.orders.models.Order.Status",
         "MediaKindEnum": "apps.catalog.models.ProductMedia.Kind",
         "StockMovementKindEnum": [("entry", "Entrée en stock"), ("correction", "Correction")],
+        "SubscriptionStateEnum": [
+            ("none", "none"),
+            ("active", "active"),
+            ("grace", "grace"),
+            ("expired", "expired"),
+        ],
     },
 }
 

@@ -1840,6 +1840,33 @@ paths:
               schema:
                 $ref: '#/components/schemas/ReceivingAccounts'
           description: ''
+  /api/v1/admin/subscriptions:
+    get:
+      operationId: v1_admin_subscriptions_list
+      parameters:
+      - in: query
+        name: state
+        schema:
+          type: string
+          enum:
+          - active
+          - expired
+          - grace
+          - none
+        description: Filtre
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SubscriptionListRow'
+          description: ''
   /api/v1/auth/csrf:
     get:
       operationId: v1_auth_csrf_retrieve
@@ -1966,6 +1993,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Me'
+          description: ''
+  /api/v1/public/home:
+    get:
+      operationId: v1_public_home_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicHome'
+          description: ''
+  /api/v1/public/products/{public_id}/image:
+    get:
+      operationId: v1_public_products_image_retrieve
+      description: Première photo d'un produit de l'aperçu, affichée dans la page
+        (pas de téléchargement).
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
           description: ''
   /api/v1/seller/access:
     get:
@@ -2750,6 +2815,8 @@ components:
           type: integer
           minimum: 1
           nullable: true
+        in_public_preview:
+          type: boolean
         stock_available:
           type: integer
           readOnly: true
@@ -3769,6 +3836,8 @@ components:
           type: integer
           minimum: 1
           nullable: true
+        in_public_preview:
+          type: boolean
         stock_available:
           type: integer
           readOnly: true
@@ -3903,6 +3972,20 @@ components:
       required:
       - level
       - price_xof
+    PublicHome:
+      type: object
+      properties:
+        plans:
+          type: array
+          items:
+            $ref: '#/components/schemas/_Plan'
+        products:
+          type: array
+          items:
+            $ref: '#/components/schemas/_PreviewProduct'
+      required:
+      - plans
+      - products
     Reason:
       type: object
       properties:
@@ -4367,6 +4450,51 @@ components:
       - delta
       - reason
       - reason_label
+    SubscriptionListRow:
+      type: object
+      properties:
+        seller_id:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+        phone:
+          type: string
+        seller_status:
+          type: string
+        level:
+          type: integer
+          nullable: true
+        state:
+          $ref: '#/components/schemas/SubscriptionStateEnum'
+        ends_at:
+          type: string
+          format: date-time
+          nullable: true
+        grace_until:
+          type: string
+          format: date-time
+          nullable: true
+        paid_until:
+          type: string
+          format: date-time
+          nullable: true
+          description: Fin de la dernière période payée, prolongations comprises
+        last_payment:
+          allOf:
+          - $ref: '#/components/schemas/_LastPayment'
+          nullable: true
+      required:
+      - ends_at
+      - full_name
+      - grace_until
+      - last_payment
+      - level
+      - paid_until
+      - phone
+      - seller_id
+      - seller_status
+      - state
     SubscriptionStateEnum:
       enum:
       - none
@@ -4450,6 +4578,24 @@ components:
       - full_name
       - level
       - seller_id
+    _LastPayment:
+      type: object
+      properties:
+        amount_xof:
+          type: integer
+        provider:
+          type: string
+        reference:
+          type: string
+        paid_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - amount_xof
+      - paid_at
+      - provider
+      - reference
     _Month:
       type: object
       description: 'DEC-105 : trois montants séparés, sans total. DEC-106 : marge
@@ -4480,6 +4626,37 @@ components:
       - sales_xof
       - subscriptions_xof
       - transport_xof
+    _Plan:
+      type: object
+      properties:
+        level:
+          type: integer
+        price_xof:
+          type: integer
+      required:
+      - level
+      - price_xof
+    _PreviewProduct:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        commission_xof:
+          type: integer
+        required_level:
+          type: integer
+        image_url:
+          type: string
+          nullable: true
+      required:
+      - commission_xof
+      - id
+      - image_url
+      - name
+      - required_level
     _Refusal:
       type: object
       properties:

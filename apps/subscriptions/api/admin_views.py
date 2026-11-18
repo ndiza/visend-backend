@@ -1,6 +1,6 @@
 """Abonnements vus par l'admin (SC-39) : historique et activation manuelle (DEC-71)."""
 
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -96,3 +96,95 @@ class AdminSellerSubscriptionsView(APIView):
         except SubscriptionError as exc:
             return error_response(request, 400, exc.code, exc.message, exc.details)
         return Response(self._body(seller), status=status.HTTP_201_CREATED)
+
+
+# --- Liste de tous les abonnements (SC-39)
+
+STATES = ("none", "active", "grace", "expired")  # même ordre que /seller/access
+
+
+class _LastPayment(serializers.Serializer):
+    amount_xof = serializers.IntegerField()
+    provider = serializers.CharField()
+    reference = serializers.CharField()
+    paid_at = serializers.DateTimeField(allow_null=True)
+
+
+class SubscriptionListRowSerializer(serializers.Serializer):
+    seller_id = serializers.UUIDField()
+    full_name = serializers.CharField()
+    phone = serializers.CharField()
+    seller_status = serializers.CharField()
+    level = serializers.IntegerField(allow_null=True)
+    state = serializers.ChoiceField(STATES)
+    ends_at = serializers.DateTimeField(allow_null=True)
+    grace_until = serializers.DateTimeField(allow_null=True)
+    paid_until = serializers.DateTimeField(
+        allow_null=True, help_text="Fin de la dernière période payée, prolongations comprises"
+    )
+    last_payment = _LastPayment(allow_null=True)
+
+
+def subscription_rows(state: str = "") -> list[dict]:
+    from apps.subscriptions.models import SubscriptionPayment
+    from apps.subscriptions.selectors import _PAID_STATUSES
+
+    sellers = SellerProfile.objects.filter(
+        status__in=[SellerProfile.Status.APPROVED, SellerProfile.Status.SUSPENDED]
+    ).order_by("full_name")
+    rows = []
+    for seller in sellers:
+        access = catalog_access_for(seller)
+        if state and access.subscription_state != state:
+            continue
+        paid = (
+            Subscription.objects.filter(seller=seller, status__in=_PAID_STATUSES)
+            .exclude(ends_at=None)
+            .order_by("-ends_at")
+            .first()
+        )
+        payment = (
+            SubscriptionPayment.objects.filter(subscription__seller=seller, status="succeeded")
+            .order_by("-paid_at", "-id")
+            .first()
+        )
+        rows.append(
+            {
+                "seller_id": seller.public_id,
+                "full_name": seller.full_name,
+                "phone": seller.phone,
+                "seller_status": seller.status,
+                "level": access.level,
+                "state": access.subscription_state,
+                "ends_at": access.ends_at,
+                "grace_until": access.grace_until,
+                "paid_until": paid.ends_at if paid else None,
+                "last_payment": {
+                    "amount_xof": payment.amount_xof,
+                    "provider": payment.provider,
+                    "reference": payment.provider_reference,
+                    "paid_at": payment.paid_at,
+                }
+                if payment
+                else None,
+            }
+        )
+    # Les échéances les plus proches d'abord ; sans abonnement à la fin.
+    rows.sort(key=lambda r: (r["ends_at"] is None, r["ends_at"] or 0, r["full_name"]))
+    return rows
+
+
+class AdminSubscriptionListView(APIView):
+    permission_classes = [IsAdminRole]
+
+    @extend_schema(
+        parameters=[OpenApiParameter("state", str, enum=list(STATES), description="Filtre")],
+        responses=SubscriptionListRowSerializer(many=True),
+    )
+    def get(self, request):
+        state = request.query_params.get("state", "")
+        return Response(
+            SubscriptionListRowSerializer(
+                subscription_rows(state if state in STATES else ""), many=True
+            ).data
+        )

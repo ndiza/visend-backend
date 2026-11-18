@@ -180,3 +180,12 @@ def test_dec108_purchase_price_is_required_on_create_and_update(admin):
     assert ok.json()["purchase_price_xof"] == 12_000
     zero = admin.patch(f"{URL}/{legacy.public_id}", {"purchase_price_xof": 0}, format="json")
     assert zero.status_code == 400
+
+
+def test_dec81_admin_ticks_a_product_for_the_public_page(admin, created):
+    assert created["in_public_preview"] is False
+
+    ticked = admin.patch(f"{URL}/{created['id']}", {"in_public_preview": True}, format="json")
+
+    assert ticked.status_code == 200 and ticked.json()["in_public_preview"] is True
+    assert Product.objects.get(public_id=created["id"]).in_public_preview is True

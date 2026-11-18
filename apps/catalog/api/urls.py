@@ -6,6 +6,7 @@ from apps.catalog.api.admin_views import (
     AdminMediaView,
     AdminProductViewSet,
 )
+from apps.catalog.api.public_views import PublicHomeView, PublicProductImageView
 from apps.catalog.api.views import SellerMediaDownloadView, SellerProductViewSet
 
 router = SimpleRouter(trailing_slash=False, use_regex_path=False)
@@ -13,6 +14,12 @@ router.register("seller/products", SellerProductViewSet, basename="seller-produc
 router.register("admin/products", AdminProductViewSet, basename="admin-product")
 
 urlpatterns = [
+    path("public/home", PublicHomeView.as_view(), name="public-home"),
+    path(
+        "public/products/<uuid:public_id>/image",
+        PublicProductImageView.as_view(),
+        name="public-product-image",
+    ),
     path(
         "admin/settings/catalog", AdminCatalogSettingsView.as_view(), name="admin-catalog-settings"
     ),

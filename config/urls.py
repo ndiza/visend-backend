@@ -12,7 +12,11 @@ from apps.core.views import healthz
 from apps.logistics.api.admin_views import AdminCityViewSet
 from apps.logistics.api.views import SellerDeliveryCityListView
 from apps.orders.api.urls import urlpatterns as order_urls
-from apps.subscriptions.api.admin_views import AdminPlansView, AdminSellerSubscriptionsView
+from apps.subscriptions.api.admin_views import (
+    AdminPlansView,
+    AdminSellerSubscriptionsView,
+    AdminSubscriptionListView,
+)
 from apps.subscriptions.api.views import SellerAccessView
 
 city_router = SimpleRouter(trailing_slash=False, use_regex_path=False)
@@ -22,6 +26,7 @@ city_router.register("admin/cities", AdminCityViewSet, basename="admin-city")
 api_v1: list = [
     path("seller/access", SellerAccessView.as_view(), name="seller-access"),
     path("admin/plans", AdminPlansView.as_view(), name="admin-plans"),
+    path("admin/subscriptions", AdminSubscriptionListView.as_view(), name="admin-subscriptions"),
     path("admin/journal", AdminJournalView.as_view(), name="admin-journal"),
     path(
         "admin/sellers/<uuid:public_id>/subscriptions",

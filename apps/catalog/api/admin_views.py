@@ -27,7 +27,15 @@ from apps.inventory.models import StockMovement
 from apps.inventory.services import StockError, adjust_stock
 from apps.subscriptions.models import SubscriptionPlan
 
-EDITABLE = ("name", "description", "price_xof", "commission_xof", "purchase_price_xof", "status")
+EDITABLE = (
+    "name",
+    "description",
+    "price_xof",
+    "commission_xof",
+    "purchase_price_xof",
+    "in_public_preview",
+    "status",
+)
 
 
 class AdminMediaSerializer(serializers.ModelSerializer):
@@ -78,6 +86,7 @@ class AdminProductSerializer(serializers.ModelSerializer):
             "price_xof",
             "commission_xof",
             "purchase_price_xof",
+            "in_public_preview",
             "stock_available",
             "status",
             "created_at",
