@@ -455,3 +455,48 @@ def test_refused_product_stays_reserved_until_really_back_at_the_depot(
     _refused_return(admin_client, order)
     assert _stock(bag) == reserved + 1  # pas de double retour
     assert _stock(watch) == 9  # la montre gardée ne revient jamais
+
+
+# --- Un versement par vendeur et par jour, qui regroupe tout ce qui est dû (DEC-101)
+
+
+def _pay(client, commissions):
+    return client.post(
+        "/api/v1/admin/payouts", {"commission_ids": [c.id for c in commissions]}, format="json"
+    )
+
+
+def test_dec101_the_daily_payout_groups_every_due_commission(admin_client, due_commissions):
+    first, second = due_commissions(2)
+
+    refused = _pay(admin_client, [first]).json()
+
+    assert refused["error"]["code"] == "all_due_required"
+    assert refused["error"]["details"]["missing_commission_ids"] == [second.id]
+    assert not Payout.objects.exists()
+    assert _pay(admin_client, [first, second]).json()["amount_xof"] == 6_000
+
+
+def test_dec101_only_one_payout_per_seller_per_day(admin_client, due_commissions, shipped, watch):
+    (first,) = due_commissions(1)
+    _pay(admin_client, [first])
+    (later,) = due_commissions(1)  # encaissée plus tard dans la journée
+
+    refused = _pay(admin_client, [later]).json()
+
+    assert refused["error"]["code"] == "daily_payout_exists"
+    assert Commission.objects.get(pk=later.pk).status == "due"
+
+    Payout.objects.update(created_at=timezone.now() - timedelta(days=1))  # le lendemain
+    assert _pay(admin_client, [later]).status_code == 201
+
+
+def test_dec101_a_failed_transfer_can_be_redone_the_same_day(admin_client, due_commissions):
+    (commission,) = due_commissions(1)
+    payout = _pay(admin_client, [commission]).json()
+    admin_client.post(f"/api/v1/admin/payouts/{payout['id']}/failed")
+
+    again = _pay(admin_client, [commission])
+
+    assert again.status_code == 201
+    assert Payout.objects.filter(status="failed").count() == 1

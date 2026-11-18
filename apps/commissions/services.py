@@ -66,7 +66,11 @@ def outstanding_charges_xof(seller: SellerProfile) -> int:
 
 
 def create_payout(commissions: list[Commission], *, admin) -> Payout:
-    """DEC-62 : l'admin valide un versement, pour une commission ou un lot du même vendeur."""
+    """DEC-62, DEC-101 : l'admin valide le versement du jour d'un vendeur.
+
+    Un seul versement par vendeur et par jour (un virement échoué ne compte pas), qui
+    regroupe **toutes** ses commissions dues à ce moment-là.
+    """
     if not commissions:
         raise CommissionError("empty_payout", "Choisissez au moins une commission.")
     if len({c.seller_id for c in commissions}) != 1:
@@ -77,12 +81,36 @@ def create_payout(commissions: list[Commission], *, admin) -> Payout:
             .filter(pk__in=[c.pk for c in commissions])
             .select_related("seller")
         )
-        seller = locked[0].seller
+        # Verrou sur le vendeur : deux validations simultanées ne font pas deux versements.
+        seller = SellerProfile.objects.select_for_update().get(pk=locked[0].seller_id)
         if seller.status == SellerProfile.Status.SUSPENDED:
             # DEC-80 : commissions gelées jusqu'à la décision de l'admin (réactivation).
             raise CommissionError("seller_suspended", "Vendeur suspendu : commissions gelées.")
         if any(c.status != Commission.Status.DUE for c in locked):
             raise CommissionError("not_due", "Une des commissions n'est plus à verser.")
+        all_due = set(
+            Commission.objects.filter(seller=seller, status=Commission.Status.DUE).values_list(
+                "pk", flat=True
+            )
+        )
+        left_out = sorted(all_due - {c.pk for c in locked})
+        if left_out:
+            raise CommissionError(
+                "all_due_required",
+                "Le versement du jour regroupe toutes les commissions dues du vendeur.",
+                {"missing_commission_ids": left_out},
+            )
+        today = timezone.localdate()
+        if (
+            Payout.objects.filter(seller=seller, created_at__date=today)
+            .exclude(status=Payout.Status.FAILED)
+            .exists()
+        ):
+            raise CommissionError(
+                "daily_payout_exists",
+                "Ce vendeur a déjà un versement aujourd'hui : "
+                "les nouvelles commissions partiront demain.",
+            )
         if not (seller.payout_wallet and seller.payout_phone):
             raise CommissionError("no_payout_account", "Le vendeur n'a pas de compte de versement.")
         now = timezone.now()
