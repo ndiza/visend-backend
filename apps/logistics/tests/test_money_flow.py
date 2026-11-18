@@ -483,8 +483,10 @@ def test_dec101_only_one_payout_per_seller_per_day(admin_client, due_commissions
     (later,) = due_commissions(1)  # encaissée plus tard dans la journée
 
     refused = _pay(admin_client, [later]).json()
+    listed = admin_client.get("/api/v1/admin/commissions?status=due").json()["results"]
 
     assert refused["error"]["code"] == "daily_payout_exists"
+    assert listed[0]["seller"]["paid_today"] is True  # l'écran le dit avant tout clic
     assert Commission.objects.get(pk=later.pk).status == "due"
 
     Payout.objects.update(created_at=timezone.now() - timedelta(days=1))  # le lendemain

@@ -1,6 +1,7 @@
 """Commissions et versements : côté admin (SC-38) et côté vendeur (SC-17)."""
 
 from django.db.models import Min, Sum
+from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -59,12 +60,24 @@ class CommissionSerializer(serializers.ModelSerializer):
             "id": str(s.public_id),
             "full_name": s.full_name,
             "frozen": s.status == SellerProfile.Status.SUSPENDED,
+            "paid_today": self._paid_today(s.pk),
             "payout": {
                 "wallet": s.payout_wallet,
                 "phone": s.payout_phone,
                 "account_name": s.payout_account_name,
             },
         }
+
+    def _paid_today(self, seller_pk: int) -> bool:
+        """DEC-101 : un versement non échoué existe déjà aujourd'hui pour ce vendeur."""
+        cache = self.__dict__.setdefault("_paid_today_cache", {})
+        if seller_pk not in cache:
+            cache[seller_pk] = (
+                Payout.objects.filter(seller_id=seller_pk, created_at__date=timezone.localdate())
+                .exclude(status=Payout.Status.FAILED)
+                .exists()
+            )
+        return cache[seller_pk]
 
     def get_order(self, c) -> dict:
         return {
