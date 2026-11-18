@@ -171,6 +171,22 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdminWorkQueues'
           description: ''
+  /api/v1/admin/indicators:
+    get:
+      operationId: v1_admin_indicators_retrieve
+      description: Indicateurs de l'accueil admin (DEC-103) et relances produit manquant
+        (DEC-100).
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminIndicators'
+          description: ''
   /api/v1/admin/journal:
     get:
       operationId: v1_admin_journal_list
@@ -1985,6 +2001,20 @@ paths:
                 items:
                   $ref: '#/components/schemas/DeliveryCity'
           description: ''
+  /api/v1/seller/indicators:
+    get:
+      operationId: v1_seller_indicators_retrieve
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SellerIndicators'
+          description: ''
   /api/v1/seller/orders:
     get:
       operationId: v1_seller_orders_list
@@ -2461,6 +2491,37 @@ components:
       - id
       - name
       - updated_at
+    AdminIndicators:
+      type: object
+      description: DEC-103. Chiffre d'affaires et marge absents tant que PD-50 n'est
+        pas décidée.
+      properties:
+        today_by_status:
+          type: array
+          items:
+            $ref: '#/components/schemas/_Row'
+        awaiting_seller:
+          type: array
+          items:
+            $ref: '#/components/schemas/_Waiting'
+        lowest_stock:
+          type: array
+          items:
+            $ref: '#/components/schemas/_Stock'
+        refusal_rates:
+          type: array
+          items:
+            $ref: '#/components/schemas/_Refusal'
+        subscriptions_expiring:
+          type: array
+          items:
+            $ref: '#/components/schemas/_Expiring'
+      required:
+      - awaiting_seller
+      - lowest_stock
+      - refusal_rates
+      - subscriptions_expiring
+      - today_by_status
     AdminMedia:
       type: object
       properties:
@@ -2795,10 +2856,16 @@ components:
           type: integer
         commissions_due:
           type: integer
+        commissions_due_xof:
+          type: integer
+        awaiting_seller_overdue:
+          type: integer
       required:
+      - awaiting_seller_overdue
       - cash_overdue
       - cash_to_confirm
       - commissions_due
+      - commissions_due_xof
       - orders_shipping
       - orders_to_confirm
       - orders_to_prepare
@@ -3865,6 +3932,27 @@ components:
       - renewal_reminder
       - subscription_state
       - visibility_threshold_xof
+    SellerIndicators:
+      type: object
+      properties:
+        orders_this_month:
+          type: integer
+        orders_attempted:
+          type: integer
+        orders_delivered:
+          type: integer
+        delivery_success_percent:
+          type: integer
+          nullable: true
+        subscription_days_left:
+          type: integer
+          nullable: true
+      required:
+      - delivery_success_percent
+      - orders_attempted
+      - orders_delivered
+      - orders_this_month
+      - subscription_days_left
     SellerMedia:
       type: object
       properties:
@@ -4253,6 +4341,96 @@ components:
       description: |-
         * `wave` - wave
         * `orange_money` - orange_money
+    _Expiring:
+      type: object
+      properties:
+        seller_id:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+        level:
+          type: integer
+        ends_at:
+          type: string
+          format: date-time
+      required:
+      - ends_at
+      - full_name
+      - level
+      - seller_id
+    _Refusal:
+      type: object
+      properties:
+        seller_id:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+        orders_attempted:
+          type: integer
+        orders_refused:
+          type: integer
+        refusal_rate_percent:
+          type: integer
+      required:
+      - full_name
+      - orders_attempted
+      - orders_refused
+      - refusal_rate_percent
+      - seller_id
+    _Row:
+      type: object
+      properties:
+        status:
+          type: string
+        label:
+          type: string
+        count:
+          type: integer
+      required:
+      - count
+      - label
+      - status
+    _Stock:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        stock_available:
+          type: integer
+      required:
+      - id
+      - name
+      - stock_available
+    _Waiting:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        customer_name:
+          type: string
+        seller:
+          type: string
+        seller_id:
+          type: string
+          format: uuid
+        since:
+          type: string
+          format: date-time
+      required:
+      - code
+      - customer_name
+      - id
+      - seller
+      - seller_id
+      - since
   securitySchemes:
     cookieAuth:
       type: apiKey

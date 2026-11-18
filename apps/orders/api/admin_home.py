@@ -1,6 +1,9 @@
 """Accueil admin (SC-30) et réglage des numéros de réception (DEC-96)."""
 
+from datetime import timedelta
+
 from django.db import transaction
+from django.db.models import Count, Max
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers
@@ -9,11 +12,17 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import SellerProfile
 from apps.audit.services import record
+from apps.catalog.models import Product
 from apps.commissions.models import Commission
 from apps.core.permissions import IsAdminRole
 from apps.logistics.models import ReceivingAccounts
+from apps.logistics.selectors import refusal_stats_for
 from apps.orders.api.admin_views import CASH_REMITTANCE_DELAY
-from apps.orders.models import Order
+from apps.orders.api.serializers import label_for
+from apps.orders.models import Order, OrderStatusEvent
+from apps.subscriptions.models import Subscription
+from apps.subscriptions.selectors import _PAID_STATUSES as PAID_STATUSES
+from apps.subscriptions.selectors import last_paid_subscription
 
 S = Order.Status
 
@@ -32,9 +41,144 @@ _Counts = inline_serializer(
             "payments_pending",
             "refused_returns_pending",
             "commissions_due",
+            "commissions_due_xof",
+            "awaiting_seller_overdue",
         )
     },
 )
+
+AWAITING_SELLER_ALERT = timedelta(hours=24)  # DEC-100 : l'admin relance le vendeur
+EXPIRING_WITHIN = timedelta(days=3)  # DEC-103
+LOWEST_STOCK_SHOWN = 5
+
+
+class _Row(serializers.Serializer):
+    status = serializers.CharField()
+    label = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class _Waiting(serializers.Serializer):
+    id = serializers.UUIDField()
+    code = serializers.CharField()
+    customer_name = serializers.CharField()
+    seller = serializers.CharField()
+    seller_id = serializers.UUIDField()
+    since = serializers.DateTimeField()
+
+
+class _Stock(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    stock_available = serializers.IntegerField()
+
+
+class _Refusal(serializers.Serializer):
+    seller_id = serializers.UUIDField()
+    full_name = serializers.CharField()
+    orders_attempted = serializers.IntegerField()
+    orders_refused = serializers.IntegerField()
+    refusal_rate_percent = serializers.IntegerField()
+
+
+class _Expiring(serializers.Serializer):
+    seller_id = serializers.UUIDField()
+    full_name = serializers.CharField()
+    level = serializers.IntegerField()
+    ends_at = serializers.DateTimeField()
+
+
+class AdminIndicatorsSerializer(serializers.Serializer):
+    """DEC-103. Chiffre d'affaires et marge absents tant que PD-50 n'est pas décidée."""
+
+    today_by_status = _Row(many=True)
+    awaiting_seller = _Waiting(many=True)
+    lowest_stock = _Stock(many=True)
+    refusal_rates = _Refusal(many=True)
+    subscriptions_expiring = _Expiring(many=True)
+
+
+def admin_indicators() -> dict:
+    now = timezone.now()
+    today = (
+        Order.objects.filter(created_at__date=timezone.localdate())
+        .values("status", "is_dakar")
+        .annotate(n=Count("id"))
+    )
+    by_label: dict[tuple[str, str], int] = {}
+    for row in today:
+        key = (row["status"], label_for(row["status"], row["is_dakar"]))
+        by_label[key] = by_label.get(key, 0) + row["n"]
+    order_of = {value: i for i, (value, _) in enumerate(S.choices)}
+
+    waiting = Order.objects.filter(status=S.AWAITING_SELLER).select_related("seller")
+    since = dict(
+        OrderStatusEvent.objects.filter(to_status=S.AWAITING_SELLER, order__in=waiting)
+        .values("order_id")
+        .annotate(at=Max("created_at"))
+        .values_list("order_id", "at")
+    )
+    overdue = [
+        {
+            "id": o.public_id,
+            "code": o.code,
+            "customer_name": o.customer_name,
+            "seller": o.seller.full_name,
+            "seller_id": o.seller.public_id,
+            "since": since[o.pk],
+        }
+        for o in waiting
+        if o.pk in since and now - since[o.pk] > AWAITING_SELLER_ALERT
+    ]
+
+    sellers = SellerProfile.objects.filter(orders__delivery_attempts__isnull=False).distinct()
+    refusals = [
+        {"seller_id": s.public_id, "full_name": s.full_name, **refusal_stats_for(s)}
+        for s in sellers
+    ]
+    refusals.sort(key=lambda r: (-r["refusal_rate_percent"], r["full_name"]))
+
+    # Dernière période payée de chaque vendeur : expire bientôt, sans prolongation déjà payée.
+    candidates = (
+        Subscription.objects.filter(ends_at__gte=now, ends_at__lte=now + EXPIRING_WITHIN)
+        .select_related("seller", "plan")
+        .order_by("ends_at")
+    )
+    latest = [
+        sub
+        for sub in candidates
+        if (last := last_paid_subscription(sub.seller, now)) is not None
+        and last.pk == sub.pk
+        # une prolongation déjà payée (qui commence à la fin) retire le vendeur de la liste
+        and not sub.seller.subscriptions.filter(
+            status__in=PAID_STATUSES, ends_at__gt=sub.ends_at
+        ).exists()
+    ]
+    expiring = [
+        {
+            "seller_id": sub.seller.public_id,
+            "full_name": sub.seller.full_name,
+            "level": sub.plan.level,
+            "ends_at": sub.ends_at,
+        }
+        for sub in latest
+    ]
+
+    return {
+        "today_by_status": [
+            {"status": status, "label": label, "count": n}
+            for (status, label), n in sorted(by_label.items(), key=lambda kv: order_of[kv[0][0]])
+        ],
+        "awaiting_seller": overdue,
+        "lowest_stock": [
+            {"id": p.public_id, "name": p.name, "stock_available": p.stock_available}
+            for p in Product.objects.filter(status=Product.Status.PUBLISHED).order_by(
+                "stock_available", "name"
+            )[:LOWEST_STOCK_SHOWN]
+        ],
+        "refusal_rates": refusals,
+        "subscriptions_expiring": expiring,
+    }
 
 
 class AdminDashboardView(APIView):
@@ -79,8 +223,22 @@ class AdminDashboardView(APIView):
                 "payments_pending": orders.filter(status=S.DELIVERED, is_dakar=False).count(),
                 "refused_returns_pending": len(refused_pending),
                 "commissions_due": Commission.objects.filter(status=Commission.Status.DUE).count(),
+                "commissions_due_xof": sum(
+                    c.net_xof for c in Commission.objects.filter(status=Commission.Status.DUE)
+                ),
+                "awaiting_seller_overdue": len(admin_indicators()["awaiting_seller"]),
             }
         )
+
+
+class AdminIndicatorsView(APIView):
+    """Indicateurs de l'accueil admin (DEC-103) et relances produit manquant (DEC-100)."""
+
+    permission_classes = [IsAdminRole]
+
+    @extend_schema(responses=AdminIndicatorsSerializer)
+    def get(self, request):
+        return Response(AdminIndicatorsSerializer(admin_indicators()).data)
 
 
 class ReceivingAccountsSerializer(serializers.Serializer):

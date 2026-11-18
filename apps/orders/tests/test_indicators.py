@@ -1,0 +1,122 @@
+"""Indicateurs admin et vendeur (DEC-103), relance produit manquant après 24 h (DEC-100)."""
+
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.logistics.models import DeliveryAttempt
+from apps.orders.models import OrderStatusEvent
+
+
+@pytest.fixture
+def admin(admin_user):
+    client = APIClient()
+    client.force_login(admin_user)
+    return client
+
+
+def _attempt(order, outcome):
+    DeliveryAttempt.objects.create(order=order, outcome=outcome)
+
+
+def test_orders_waiting_for_the_seller_for_more_than_24h_are_listed(admin, make_order):
+    old = make_order(status="awaiting_seller", customer_name="Ancienne")
+    fresh = make_order(status="awaiting_seller", customer_name="Récente")
+    OrderStatusEvent.objects.create(order=old, from_status="preparing", to_status="awaiting_seller")
+    OrderStatusEvent.objects.create(
+        order=fresh, from_status="preparing", to_status="awaiting_seller"
+    )
+    OrderStatusEvent.objects.filter(order=old).update(
+        created_at=timezone.now() - timedelta(hours=25)
+    )
+
+    body = admin.get("/api/v1/admin/indicators").json()
+    dashboard = admin.get("/api/v1/admin/dashboard").json()
+
+    assert [o["customer_name"] for o in body["awaiting_seller"]] == ["Ancienne"]
+    assert body["awaiting_seller"][0]["code"] == old.code
+    assert dashboard["awaiting_seller_overdue"] == 1
+
+
+def test_today_by_status_lowest_stock_and_refusal_rates(admin, make_order, product, seller):
+    make_order(status="new")
+    make_order(status="new")
+    refused = make_order(status="delivery_failed")
+    _attempt(refused, "refused")
+    delivered = make_order(status="paid")
+    _attempt(delivered, "delivered")
+
+    body = admin.get("/api/v1/admin/indicators").json()
+
+    assert {r["status"]: r["count"] for r in body["today_by_status"]} == {
+        "new": 2,
+        "paid": 1,
+        "delivery_failed": 1,
+    }
+    assert body["lowest_stock"][0] == {
+        "id": str(product.public_id),
+        "name": product.name,
+        "stock_available": product.stock_available,
+    }
+    assert body["refusal_rates"] == [
+        {
+            "seller_id": str(seller.public_id),
+            "full_name": seller.full_name,
+            "orders_attempted": 2,
+            "orders_refused": 1,
+            "refusal_rate_percent": 50,
+        }
+    ]
+    assert "revenue" not in body and "margin" not in body  # PD-50 non décidée
+
+
+def test_subscriptions_expiring_within_3_days_unless_already_extended(
+    admin, make_seller, subscribe
+):
+    now = timezone.now()
+    soon, extended, later = make_seller(), make_seller(), make_seller()
+    subscribe(soon, 1, starts_at=now - timedelta(days=28), ends_at=now + timedelta(days=2))
+    # Prolongation « à la suite » : l'ancienne période passe en « expirée », la nouvelle est active.
+    subscribe(
+        extended,
+        2,
+        starts_at=now - timedelta(days=28),
+        ends_at=now + timedelta(days=2),
+        status="expired",
+    )
+    subscribe(extended, 2, starts_at=now + timedelta(days=2), ends_at=now + timedelta(days=32))
+    subscribe(later, 1, starts_at=now - timedelta(days=20), ends_at=now + timedelta(days=10))
+
+    body = admin.get("/api/v1/admin/indicators").json()
+
+    assert [s["full_name"] for s in body["subscriptions_expiring"]] == [soon.full_name]
+    assert body["subscriptions_expiring"][0]["level"] == 1
+
+
+def test_seller_indicators_count_only_their_own_orders(
+    make_order, seller, seller_client, make_seller, subscribe
+):
+    subscribe(
+        seller, 1, starts_at=timezone.now(), ends_at=timezone.now() + timedelta(days=9, hours=1)
+    )
+    for outcome in ("delivered", "delivered", "refused"):
+        _attempt(make_order(), outcome)
+    make_order()  # pas encore de tentative
+    other = make_seller()
+    _attempt(make_order(seller=other), "refused")
+
+    body = seller_client(seller).get("/api/v1/seller/indicators").json()
+
+    assert body == {
+        "orders_this_month": 4,
+        "orders_attempted": 3,
+        "orders_delivered": 2,
+        "delivery_success_percent": 67,
+        "subscription_days_left": 10,
+    }
+
+
+def test_sellers_cannot_read_admin_indicators(seller, seller_client):
+    assert seller_client(seller).get("/api/v1/admin/indicators").status_code == 403
