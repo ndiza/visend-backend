@@ -1,6 +1,9 @@
 """Commissions et versements : côté admin (SC-38) et côté vendeur (SC-17)."""
 
-from django.db.models import Min, Sum
+from datetime import datetime, timedelta
+
+from django.db.models import Count, Min, Sum
+from django.db.models.functions import TruncDay, TruncMonth, TruncWeek, TruncYear
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import mixins, serializers, status, viewsets
@@ -266,6 +269,95 @@ class SellerCommissionSummaryView(APIView):
                 "outstanding_charges_xof": outstanding_charges_xof(seller),
             }
         )
+
+
+# Graphique de l'accueil vendeur : nombre de périodes affichées pour chaque échelle.
+TIMELINE_SCALES = {
+    "day": (TruncDay, 30),
+    "week": (TruncWeek, 12),
+    "month": (TruncMonth, 12),
+    "year": (TruncYear, 5),
+}
+
+
+def _period_starts(scale: str, count: int, now: datetime) -> list[datetime]:
+    """Débuts des `count` dernières périodes, de la plus ancienne à la courante (UTC = Dakar)."""
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if scale == "day":
+        return [day - timedelta(days=i) for i in range(count - 1, -1, -1)]
+    if scale == "week":
+        monday = day - timedelta(days=day.weekday())
+        return [monday - timedelta(weeks=i) for i in range(count - 1, -1, -1)]
+    if scale == "month":
+        starts, cursor = [], day.replace(day=1)
+        for _ in range(count):
+            starts.append(cursor)
+            cursor = (cursor - timedelta(days=1)).replace(day=1)
+        return starts[::-1]
+    year = day.replace(month=1, day=1)
+    return [year.replace(year=year.year - i) for i in range(count - 1, -1, -1)]
+
+
+class SellerCommissionTimelineView(APIView):
+    """Accueil vendeur : commissions gagnées par jour, semaine, mois ou année.
+
+    Une commission est « gagnée » à sa création, c'est-à-dire quand la commande est payée
+    (DEC-32). Montant brut (avant retenue DEC-85, affichée à part sur l'écran Commissions).
+    Lecture seule : aucune donnée n'est modifiée.
+    """
+
+    permission_classes = [IsSeller]
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("scale", str, enum=list(TIMELINE_SCALES), required=False),
+        ],
+        responses=inline_serializer(
+            name="CommissionTimeline",
+            fields={
+                "scale": serializers.CharField(),
+                "points": inline_serializer(
+                    name="CommissionTimelinePoint",
+                    many=True,
+                    fields={
+                        "start": serializers.DateField(),
+                        "amount_xof": serializers.IntegerField(),
+                        "orders": serializers.IntegerField(),
+                    },
+                ),
+            },
+        ),
+    )
+    def get(self, request):
+        scale = request.query_params.get("scale", "month")
+        if scale not in TIMELINE_SCALES:
+            return error_response(
+                request,
+                status.HTTP_400_BAD_REQUEST,
+                "invalid_scale",
+                "Échelle inconnue : day, week, month ou year.",
+                {"scale": scale},
+            )
+        trunc, count = TIMELINE_SCALES[scale]
+        starts = _period_starts(scale, count, timezone.now())
+        rows = (
+            Commission.objects.filter(seller=request.user.seller_profile, created_at__gte=starts[0])
+            .annotate(period=trunc("created_at"))
+            .values("period")
+            .annotate(amount=Sum("amount_xof"), orders=Count("id"))
+        )
+        by_period = {row["period"].date(): row for row in rows}
+        points = []
+        for start in starts:
+            row = by_period.get(start.date())
+            points.append(
+                {
+                    "start": start.date().isoformat(),
+                    "amount_xof": row["amount"] if row else 0,
+                    "orders": row["orders"] if row else 0,
+                }
+            )
+        return Response({"scale": scale, "points": points})
 
 
 class SellerPayoutViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):

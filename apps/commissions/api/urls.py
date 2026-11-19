@@ -5,6 +5,7 @@ from apps.commissions.api.views import (
     AdminCommissionViewSet,
     AdminPayoutViewSet,
     SellerCommissionSummaryView,
+    SellerCommissionTimelineView,
     SellerCommissionViewSet,
     SellerPayoutViewSet,
 )
@@ -20,6 +21,11 @@ urlpatterns = [
         "seller/commissions/summary",
         SellerCommissionSummaryView.as_view(),
         name="seller-commission-summary",
+    ),
+    path(
+        "seller/commissions/timeline",
+        SellerCommissionTimelineView.as_view(),
+        name="seller-commission-timeline",
     ),
     *router.urls,
 ]
