@@ -259,6 +259,10 @@ class AdminProductViewSet(
         return Response(AdminProductSerializer(product).data, status=status.HTTP_201_CREATED)
 
 
+class MediaPositionSerializer(serializers.Serializer):
+    position = serializers.IntegerField(min_value=0)
+
+
 class AdminMediaView(APIView):
     """Un média d'un produit : affichage (y compris brouillon) et suppression, pour l'admin."""
 
@@ -283,6 +287,28 @@ class AdminMediaView(APIView):
         response = HttpResponse(content_type=content_type)
         response["X-Accel-Redirect"] = f"/protected-media/{escape_uri_path(media.file.name)}"
         return response
+
+    @extend_schema(request=MediaPositionSerializer, responses=AdminProductSerializer)
+    def patch(self, request, public_id, media_id):
+        """Déplace un média : position 0 = photo principale (catalogue et page publique)."""
+        media = self._media(public_id, media_id)
+        if media is None:
+            return error_response(request, 404, "not_found", "Média introuvable.")
+        payload = MediaPositionSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        product = media.product
+        with transaction.atomic():
+            ordered = [m for m in product.media.select_for_update().order_by("sort_order", "id")]
+            ordered.remove(next(m for m in ordered if m.pk == media.pk))
+            position = min(payload.validated_data["position"], len(ordered))
+            ordered.insert(position, media)
+            for index, item in enumerate(ordered):
+                if item.sort_order != index:
+                    item.sort_order = index
+                    item.save(update_fields=["sort_order"])
+            record(request.user, "product.media_moved", product, after={"position": position})
+        product.refresh_from_db()
+        return Response(AdminProductSerializer(product).data)
 
     @extend_schema(responses=AdminProductSerializer)
     def delete(self, request, public_id, media_id):

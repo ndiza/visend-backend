@@ -1390,6 +1390,45 @@ paths:
                 type: string
                 format: binary
           description: ''
+    patch:
+      operationId: v1_admin_products_media_partial_update
+      description: 'Déplace un média : position 0 = photo principale (catalogue et
+        page publique).'
+      parameters:
+      - in: path
+        name: media_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedMediaPosition'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedMediaPosition'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedMediaPosition'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProduct'
+          description: ''
     delete:
       operationId: v1_admin_products_media_destroy
       description: 'Un média d''un produit : affichage (y compris brouillon) et suppression,
@@ -4264,6 +4303,12 @@ components:
           description: Plus petit niveau qui voit ce produit (commission ≤ prix du
             niveau), ou null
           readOnly: true
+    PatchedMediaPosition:
+      type: object
+      properties:
+        position:
+          type: integer
+          minimum: 0
     Payout:
       type: object
       properties:

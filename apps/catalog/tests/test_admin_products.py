@@ -142,6 +142,30 @@ def test_media_upload_follows_formats_and_removal_is_logged(admin, created, sett
     ]
 
 
+def test_a_photo_can_become_the_main_one(admin, created, settings, tmp_path):
+    """Position 0 = photo principale (carte du catalogue et page publique)."""
+    settings.MEDIA_ROOT = tmp_path
+    pid = created["id"]
+    for name in ("a.png", "b.png", "c.png"):
+        admin.post(
+            f"{URL}/{pid}/media",
+            {"kind": "image", "file": SimpleUploadedFile(name, b"\x89PNG\r\n\x1a\n")},
+            format="multipart",
+        )
+    media = admin.get(f"{URL}/{pid}").json()["media"]
+    third = media[2]
+
+    body = admin.patch(third["url"], {"position": 0}, format="json").json()
+
+    assert [m["id"] for m in body["media"]] == [third["id"], media[0]["id"], media[1]["id"]]
+    assert [m["sort_order"] for m in body["media"]] == [0, 1, 2]
+    assert AuditEvent.objects.filter(action="product.media_moved").count() == 1
+    # Position au-delà de la fin : le média va en dernier.
+    last = admin.patch(third["url"], {"position": 99}, format="json").json()["media"]
+    assert last[-1]["id"] == third["id"]
+    assert admin.patch(third["url"], {"position": -1}, format="json").status_code == 400
+
+
 def test_a_product_is_archived_not_deleted(admin, created):
     assert admin.delete(f"{URL}/{created['id']}").status_code == 405
     assert Product.objects.count() == 1
