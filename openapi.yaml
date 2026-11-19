@@ -3,6 +3,107 @@ info:
   title: VISEND API
   version: 0.1.0
 paths:
+  /api/v1/admin/categories:
+    get:
+      operationId: v1_admin_categories_list
+      description: |-
+        Catégories du catalogue (DEC-114). Supprimer une catégorie ne supprime aucun produit :
+        ils repassent dans « Autres ». Pas de journal : ni argent ni stock (DEC-97).
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminCategory'
+          description: ''
+    post:
+      operationId: v1_admin_categories_create
+      description: |-
+        Catégories du catalogue (DEC-114). Supprimer une catégorie ne supprime aucun produit :
+        ils repassent dans « Autres ». Pas de journal : ni argent ni stock (DEC-97).
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCategory'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AdminCategory'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AdminCategory'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCategory'
+          description: ''
+  /api/v1/admin/categories/{public_id}:
+    patch:
+      operationId: v1_admin_categories_partial_update
+      description: |-
+        Catégories du catalogue (DEC-114). Supprimer une catégorie ne supprime aucun produit :
+        ils repassent dans « Autres ». Pas de journal : ni argent ni stock (DEC-97).
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminCategory'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminCategory'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminCategory'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCategory'
+          description: ''
+    delete:
+      operationId: v1_admin_categories_destroy
+      description: |-
+        Catégories du catalogue (DEC-114). Supprimer une catégorie ne supprime aucun produit :
+        ils repassent dans « Autres ». Pas de journal : ni argent ni stock (DEC-97).
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
   /api/v1/admin/cities:
     get:
       operationId: v1_admin_cities_list
@@ -2048,6 +2149,28 @@ paths:
               schema:
                 $ref: '#/components/schemas/SellerAccess'
           description: ''
+  /api/v1/seller/catalog/sections:
+    get:
+      operationId: v1_seller_catalog_sections_list
+      description: |-
+        Accueil vendeur (DEC-114) : les produits de son niveau, rangés par catégorie.
+
+        Même filtre de visibilité que le catalogue (DEC-21, DEC-23). Rayons dans l'ordre choisi
+        par l'admin, « Autres » (sans catégorie) en dernier ; rayons vides omis. Dans un rayon :
+        produits disponibles d'abord, puis ordre alphabétique.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CatalogSection'
+          description: ''
   /api/v1/seller/commissions:
     get:
       operationId: v1_seller_commissions_list
@@ -2462,6 +2585,11 @@ paths:
         schema:
           type: boolean
         description: 'true : produits en stock seulement'
+      - in: query
+        name: category
+        schema:
+          type: string
+        description: Identifiant de catégorie, ou « none » pour « Autres »
       - name: page
         required: false
         in: query
@@ -2499,6 +2627,11 @@ paths:
         schema:
           type: boolean
         description: 'true : produits en stock seulement'
+      - in: query
+        name: category
+        schema:
+          type: string
+        description: Identifiant de catégorie, ou « none » pour « Autres »
       - in: path
         name: public_id
         schema:
@@ -2603,6 +2736,27 @@ components:
       - months
       - reference
       - start
+    AdminCategory:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          maxLength: 80
+        position:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+        product_count:
+          type: integer
+          readOnly: true
+      required:
+      - id
+      - name
+      - product_count
     AdminCity:
       type: object
       properties:
@@ -2847,6 +3001,10 @@ components:
           nullable: true
         in_public_preview:
           type: boolean
+        category:
+          type: string
+          format: uuid
+          nullable: true
         stock_available:
           type: integer
           readOnly: true
@@ -3034,6 +3192,23 @@ components:
       description: |-
         * `visend_courier` - Livreur VISEND
         * `external_carrier` - Transporteur extérieur
+    CatalogSection:
+      type: object
+      properties:
+        category:
+          allOf:
+          - $ref: '#/components/schemas/Category'
+          nullable: true
+        count:
+          type: integer
+        products:
+          type: array
+          items:
+            $ref: '#/components/schemas/SellerProduct'
+      required:
+      - category
+      - count
+      - products
     CatalogSettings:
       type: object
       properties:
@@ -3043,6 +3218,19 @@ components:
           minimum: 0
       required:
       - low_stock_threshold
+    Category:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          maxLength: 80
+      required:
+      - id
+      - name
     ChoiceEnum:
       enum:
       - send_rest
@@ -3844,6 +4032,23 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/StockMovement'
+    PatchedAdminCategory:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          maxLength: 80
+        position:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+        product_count:
+          type: integer
+          readOnly: true
     PatchedAdminCity:
       type: object
       properties:
@@ -3894,6 +4099,10 @@ components:
           nullable: true
         in_public_preview:
           type: boolean
+        category:
+          type: string
+          format: uuid
+          nullable: true
         stock_available:
           type: integer
           readOnly: true
@@ -4374,6 +4583,11 @@ components:
         name:
           type: string
           maxLength: 200
+        category:
+          allOf:
+          - $ref: '#/components/schemas/Category'
+          readOnly: true
+          nullable: true
         description:
           type: string
         price_xof:
@@ -4400,6 +4614,7 @@ components:
             $ref: '#/components/schemas/SellerMedia'
           readOnly: true
       required:
+      - category
       - commission_xof
       - description
       - id

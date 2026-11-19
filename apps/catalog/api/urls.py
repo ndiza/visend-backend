@@ -3,17 +3,28 @@ from rest_framework.routers import SimpleRouter
 
 from apps.catalog.api.admin_views import (
     AdminCatalogSettingsView,
+    AdminCategoryViewSet,
     AdminMediaView,
     AdminProductViewSet,
 )
 from apps.catalog.api.public_views import PublicHomeView, PublicProductImageView
-from apps.catalog.api.views import SellerMediaDownloadView, SellerProductViewSet
+from apps.catalog.api.views import (
+    SellerCatalogSectionsView,
+    SellerMediaDownloadView,
+    SellerProductViewSet,
+)
 
 router = SimpleRouter(trailing_slash=False, use_regex_path=False)
 router.register("seller/products", SellerProductViewSet, basename="seller-product")
 router.register("admin/products", AdminProductViewSet, basename="admin-product")
+router.register("admin/categories", AdminCategoryViewSet, basename="admin-category")
 
 urlpatterns = [
+    path(
+        "seller/catalog/sections",
+        SellerCatalogSectionsView.as_view(),
+        name="seller-catalog-sections",
+    ),
     path("public/home", PublicHomeView.as_view(), name="public-home"),
     path(
         "public/products/<uuid:public_id>/image",

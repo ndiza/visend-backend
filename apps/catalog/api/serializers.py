@@ -1,7 +1,7 @@
 from django.urls import reverse
 from rest_framework import serializers
 
-from apps.catalog.models import Product, ProductMedia
+from apps.catalog.models import Category, Product, ProductMedia
 
 
 class SellerMediaSerializer(serializers.ModelSerializer):
@@ -28,18 +28,29 @@ class SellerMediaSerializer(serializers.ModelSerializer):
         )
 
 
+class CategorySerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(source="public_id", read_only=True)
+
+    class Meta:
+        model = Category
+        fields = ["id", "name"]
+
+
 class SellerProductSerializer(serializers.ModelSerializer):
     """Produit vu par un vendeur : prix, commission et stock exact (DEC-20, DEC-66, DEC-77)."""
 
     id = serializers.UUIDField(source="public_id", read_only=True)
     is_available = serializers.SerializerMethodField()
     media = SellerMediaSerializer(many=True, read_only=True)
+    # DEC-114 : null = rangé dans « Autres ».
+    category = CategorySerializer(read_only=True, allow_null=True)
 
     class Meta:
         model = Product
         fields = [
             "id",
             "name",
+            "category",
             "description",
             "price_xof",
             "commission_xof",

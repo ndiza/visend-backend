@@ -8,6 +8,24 @@ from django.db.models import Q
 from apps.core.models import PublicIdModel, TimeStampedModel
 
 
+class Category(PublicIdModel, TimeStampedModel):
+    """Catégorie du catalogue (DEC-114), créée et nommée par l'admin.
+
+    Un produit sans catégorie est rangé dans « Autres » à l'affichage. Supprimer une
+    catégorie ne supprime aucun produit : ils repassent simplement sans catégorie.
+    """
+
+    name = models.CharField(max_length=80, unique=True)
+    # Ordre d'affichage des rayons, du plus petit au plus grand.
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "name"]
+
+    def __str__(self):
+        return self.name
+
+
 class Product(PublicIdModel, TimeStampedModel):
     """Produit du catalogue, créé par l'admin (DEC-19, DEC-36).
 
@@ -33,6 +51,10 @@ class Product(PublicIdModel, TimeStampedModel):
     purchase_price_xof = models.PositiveBigIntegerField(null=True, blank=True)
     # DEC-81 : l'admin coche les produits montrés sur la page publique (environ 6).
     in_public_preview = models.BooleanField(default=False)
+    # DEC-114 : rayon du catalogue. Facultatif : sans catégorie, le produit va dans « Autres ».
+    category = models.ForeignKey(
+        Category, on_delete=models.SET_NULL, null=True, blank=True, related_name="products"
+    )
     # Stock disponible, c'est-à-dire non réservé (DEC-66). Modifié uniquement par
     # inventory.services, qui écrit aussi un mouvement de stock.
     stock_available = models.PositiveIntegerField(default=0)

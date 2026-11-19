@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.http import FileResponse, HttpResponse
 from django.urls import reverse
 from django.utils.encoding import escape_uri_path
@@ -15,12 +15,13 @@ from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
+from rest_framework.validators import UniqueValidator
 from rest_framework.views import APIView
 
 from apps.audit.api import JournalEntrySerializer
 from apps.audit.selectors import journal_for
 from apps.audit.services import record
-from apps.catalog.models import CatalogSettings, Product, ProductMedia
+from apps.catalog.models import CatalogSettings, Category, Product, ProductMedia
 from apps.core.exceptions import error_response
 from apps.core.permissions import IsAdminRole
 from apps.inventory.models import StockMovement
@@ -68,6 +69,13 @@ class AdminProductSerializer(serializers.ModelSerializer):
     )
     # DEC-108 : prix d'achat obligatoire à la création et à chaque modification.
     purchase_price_xof = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    # DEC-114 : identifiant de la catégorie, ou null pour « Autres ».
+    category = serializers.SlugRelatedField(
+        slug_field="public_id",
+        queryset=Category.objects.all(),
+        allow_null=True,
+        required=False,
+    )
 
     def validate(self, attrs):
         price = attrs.get("purchase_price_xof", getattr(self.instance, "purchase_price_xof", None))
@@ -87,6 +95,7 @@ class AdminProductSerializer(serializers.ModelSerializer):
             "commission_xof",
             "purchase_price_xof",
             "in_public_preview",
+            "category",
             "stock_available",
             "status",
             "created_at",
@@ -162,7 +171,11 @@ class AdminProductViewSet(
     http_method_names = ["get", "post", "patch", "delete"]
 
     def get_queryset(self):
-        queryset = Product.objects.prefetch_related("media").order_by("name", "id")
+        queryset = (
+            Product.objects.select_related("category")
+            .prefetch_related("media")
+            .order_by("name", "id")
+        )
         params = self.request.query_params
         if params.get("status"):
             queryset = queryset.filter(status=params["status"])
@@ -317,3 +330,47 @@ class AdminCatalogSettingsView(APIView):
                     after={"low_stock_threshold": current.low_stock_threshold},
                 )
         return Response(CatalogSettingsSerializer(current).data)
+
+
+class AdminCategorySerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(source="public_id", read_only=True)
+    name = serializers.CharField(
+        max_length=80,
+        validators=[
+            UniqueValidator(queryset=Category.objects.all(), message="Cette catégorie existe déjà.")
+        ],
+    )
+    product_count = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = Category
+        fields = ["id", "name", "position", "product_count"]
+
+    def validate_name(self, value: str) -> str:
+        value = " ".join(value.split())
+        if not value:
+            raise serializers.ValidationError("Indiquez un nom.")
+        return value
+
+
+class AdminCategoryViewSet(
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Catégories du catalogue (DEC-114). Supprimer une catégorie ne supprime aucun produit :
+    ils repassent dans « Autres ». Pas de journal : ni argent ni stock (DEC-97)."""
+
+    permission_classes = [IsAdminRole]
+    serializer_class = AdminCategorySerializer
+    lookup_field = "public_id"
+    lookup_value_converter = "uuid"
+    http_method_names = ["get", "post", "patch", "delete"]
+    pagination_class = None
+
+    def get_queryset(self):
+        return Category.objects.annotate(product_count=Count("products")).order_by(
+            "position", "name"
+        )
