@@ -2060,9 +2060,47 @@ paths:
       responses:
         '204':
           description: No response body
+  /api/v1/auth/email/confirm:
+    post:
+      operationId: v1_auth_email_confirm_create
+      description: 'Lien reçu par e-mail : confirme l''adresse (DEC-116). Sans connexion
+        nécessaire.'
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Token'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Token'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Token'
+        required: true
+      security:
+      - cookieAuth: []
+      - {}
+      responses:
+        '204':
+          description: No response body
+  /api/v1/auth/email/resend:
+    post:
+      operationId: v1_auth_email_resend_create
+      description: Renvoie le lien de confirmation de l'e-mail au vendeur connecté.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
   /api/v1/auth/login:
     post:
       operationId: v1_auth_login_create
+      description: Connexion par e-mail et mot de passe (DEC-116), vendeurs comme
+        admins.
       tags:
       - v1
       requestBody:
@@ -2111,6 +2149,54 @@ paths:
               schema:
                 $ref: '#/components/schemas/Me'
           description: ''
+  /api/v1/auth/password/forgot:
+    post:
+      operationId: v1_auth_password_forgot_create
+      description: 'Mot de passe oublié : même réponse que le compte existe ou non
+        (pas de fuite).'
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordForgot'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PasswordForgot'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PasswordForgot'
+        required: true
+      security:
+      - cookieAuth: []
+      - {}
+      responses:
+        '204':
+          description: No response body
+  /api/v1/auth/password/reset:
+    post:
+      operationId: v1_auth_password_reset_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordReset'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PasswordReset'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PasswordReset'
+        required: true
+      security:
+      - cookieAuth: []
+      - {}
+      responses:
+        '204':
+          description: No response body
   /api/v1/auth/phone/resend:
     post:
       operationId: v1_auth_phone_resend_create
@@ -2150,8 +2236,9 @@ paths:
   /api/v1/auth/signup:
     post:
       operationId: v1_auth_signup_create
-      description: 'Inscription publique : crée TOUJOURS un e-commerçant (jamais d''admin)
-        et envoie le code.'
+      description: |-
+        Inscription publique (DEC-116) : crée TOUJOURS un e-commerçant actif, jamais un admin,
+        et envoie le lien de confirmation de l'e-mail.
       tags:
       - v1
       requestBody:
@@ -2628,6 +2715,34 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaginatedSellerOrderCountsList'
+          description: ''
+  /api/v1/seller/payout-account:
+    put:
+      operationId: v1_seller_payout_account_update
+      description: '« Compte » : compte Wave ou Orange Money pour recevoir les commissions
+        (DEC-116).'
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayoutAccount'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PayoutAccount'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PayoutAccount'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
           description: ''
   /api/v1/seller/payouts:
     get:
@@ -3707,16 +3822,16 @@ components:
     Login:
       type: object
       properties:
-        identifier:
+        email:
           type: string
-          description: Téléphone (vendeur) ou identifiant
-          maxLength: 150
+          description: Adresse e-mail (DEC-116)
+          maxLength: 254
         password:
           type: string
           writeOnly: true
           maxLength: 128
       required:
-      - identifier
+      - email
       - password
     Me:
       type: object
@@ -3728,10 +3843,13 @@ components:
           $ref: '#/components/schemas/RoleEnum'
         username:
           type: string
+        email:
+          type: string
         seller:
           type: object
           additionalProperties: {}
       required:
+      - email
       - id
       - role
       - username
@@ -3784,7 +3902,7 @@ components:
       type: object
       properties:
         wallet:
-          $ref: '#/components/schemas/WalletEnum'
+          $ref: '#/components/schemas/MobilePaymentWalletEnum'
         provider_reference:
           type: string
           maxLength: 128
@@ -3795,6 +3913,14 @@ components:
       - amount_xof
       - provider_reference
       - wallet
+    MobilePaymentWalletEnum:
+      enum:
+      - wave
+      - orange_money
+      type: string
+      description: |-
+        * `wave` - wave
+        * `orange_money` - orange_money
     NullEnum:
       enum:
       - null
@@ -4208,6 +4334,36 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/StockMovement'
+    PasswordForgot:
+      type: object
+      properties:
+        email:
+          type: string
+          maxLength: 254
+      required:
+      - email
+    PasswordReset:
+      type: object
+      properties:
+        uid:
+          type: string
+          maxLength: 64
+        token:
+          type: string
+          maxLength: 128
+        password:
+          type: string
+          writeOnly: true
+          maxLength: 128
+        password_confirm:
+          type: string
+          writeOnly: true
+          maxLength: 128
+      required:
+      - password
+      - password_confirm
+      - token
+      - uid
     PatchedAdminCategory:
       type: object
       properties:
@@ -4359,6 +4515,21 @@ components:
       - payout_wallet
       - provider
       - seller
+    PayoutAccount:
+      type: object
+      properties:
+        wallet:
+          $ref: '#/components/schemas/Wallet018Enum'
+        phone:
+          type: string
+          maxLength: 30
+        account_name:
+          type: string
+          maxLength: 150
+      required:
+      - account_name
+      - phone
+      - wallet
     PayoutCreate:
       type: object
       properties:
@@ -4822,12 +4993,17 @@ components:
         full_name:
           type: string
           maxLength: 150
+        email:
+          type: string
+          maxLength: 254
         phone:
           type: string
           maxLength: 30
-        legal_status:
-          $ref: '#/components/schemas/LegalStatusEnum'
         password:
+          type: string
+          writeOnly: true
+          maxLength: 128
+        password_confirm:
           type: string
           writeOnly: true
           maxLength: 128
@@ -4836,9 +5012,10 @@ components:
           description: Case « J'accepte les conditions » (DEC-90)
       required:
       - accept_terms
+      - email
       - full_name
-      - legal_status
       - password
+      - password_confirm
       - phone
     StartEnum:
       enum:
@@ -4974,6 +5151,14 @@ components:
         * `preparing` - preparing
         * `returned` - returned
         * `shipping` - shipping
+    Token:
+      type: object
+      properties:
+        token:
+          type: string
+          maxLength: 500
+      required:
+      - token
     Transition:
       type: object
       properties:
@@ -5005,14 +5190,14 @@ components:
       - payout_account_name
       - payout_phone
       - payout_wallet
-    WalletEnum:
+    Wallet018Enum:
       enum:
       - wave
       - orange_money
       type: string
       description: |-
-        * `wave` - wave
-        * `orange_money` - orange_money
+        * `wave` - Wave
+        * `orange_money` - Orange Money
     _Expiring:
       type: object
       properties:

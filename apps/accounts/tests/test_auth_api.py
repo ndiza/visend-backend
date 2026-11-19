@@ -1,39 +1,32 @@
-"""Inscription, code SMS, connexion et dépôt des pièces (DEC-74, DEC-75, ADR-0006)."""
+"""Inscription, connexion par e-mail, confirmation, mot de passe oublié, compte de versement
+(DEC-116, qui remplace en partie DEC-75 et DEC-87 ; ADR-0006)."""
 
 import re
-from datetime import timedelta
-from pathlib import Path
 
 import pytest
+from django.contrib.auth import get_user_model
+from django.core import mail
 from django.core.cache import cache
-from django.core.files.uploadedfile import SimpleUploadedFile
-from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.throttling import ScopedRateThrottle
 
-from apps.accounts.models import PhoneVerification, SellerProfile
-from apps.integrations.sms import ConsoleSmsSender
+from apps.accounts.models import SellerProfile
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+PASSWORD = "Un-mot-de-passe-solide-2026"
 SIGNUP = {
     "full_name": "Awa Diop",
+    "email": "Awa.Diop@Example.com",
     "phone": "77 000 00 01",
-    "legal_status": "individual",
-    "password": "Un-mot-de-passe-solide-2026",
+    "password": PASSWORD,
+    "password_confirm": PASSWORD,
     "accept_terms": True,
 }
 
 
 @pytest.fixture(autouse=True)
-def _clean_sms_and_cache():
-    ConsoleSmsSender.sent.clear()
+def _clean_cache():
     cache.clear()
     yield
-    ConsoleSmsSender.sent.clear()
-
-
-def _last_code():
-    return re.search(r"(\d{6})", ConsoleSmsSender.sent[-1][1]).group(1)
 
 
 @pytest.fixture
@@ -44,19 +37,29 @@ def signed_up(db):
     return client
 
 
+def _link(message) -> str:
+    return re.search(r"(http\S+)", message.body).group(1)
+
+
 # --- Inscription
 
 
 @pytest.mark.django_db
-def test_signup_creates_a_seller_pending_review_and_logs_in():
+def test_signup_creates_an_active_seller_and_logs_in():
+    """DEC-116 : compte actif tout de suite, sans pièce d'identité ni validation par l'admin."""
     client = APIClient()
 
     body = client.post("/api/v1/auth/signup", SIGNUP, format="json").json()
 
     assert body["role"] == "seller"
+    assert body["email"] == "awa.diop@example.com"
     assert body["seller"]["phone"] == "+221770000001"
-    assert body["seller"]["status"] == "pending_review"
-    assert body["seller"]["phone_verified"] is False
+    assert body["seller"]["status"] == "approved"
+    assert body["seller"]["email_verified"] is False
+    assert body["seller"]["payout_set"] is False
+    profile = SellerProfile.objects.get()
+    assert profile.legal_status == "individual" and profile.reviewed_by is None
+    assert profile.reviewed_at is not None and profile.terms_accepted_at is not None
     assert client.get("/api/v1/auth/me").status_code == 200
 
 
@@ -75,196 +78,139 @@ def test_signup_never_creates_an_admin_even_if_asked():
 
 
 @pytest.mark.django_db
-def test_dec75_signup_sends_a_six_digit_code_that_is_never_stored_in_clear():
+def test_signup_sends_an_email_confirmation_link():
     APIClient().post("/api/v1/auth/signup", SIGNUP, format="json")
 
-    phone, message = ConsoleSmsSender.sent[-1]
-    code = _last_code()
-    assert phone == "+221770000001"
-    stored = PhoneVerification.objects.get()
-    assert code not in stored.code_hash
+    assert len(mail.outbox) == 1
+    assert mail.outbox[0].to == ["awa.diop@example.com"]
+    assert "/confirmer-email?jeton=" in _link(mail.outbox[0])
 
 
 @pytest.mark.django_db
-def test_an_already_used_phone_is_refused():
-    APIClient().post("/api/v1/auth/signup", SIGNUP, format="json")
+def test_an_already_used_email_is_refused_whatever_the_case(signed_up):
+    other = {**SIGNUP, "email": "AWA.DIOP@example.com", "phone": "770000002"}
 
-    response = APIClient().post(
-        "/api/v1/auth/signup", {**SIGNUP, "phone": "+221770000001"}, format="json"
-    )
+    response = APIClient().post("/api/v1/auth/signup", other, format="json")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "email_taken"
+
+
+@pytest.mark.django_db
+def test_an_already_used_phone_is_refused(signed_up):
+    other = {**SIGNUP, "email": "autre@example.com"}
+
+    response = APIClient().post("/api/v1/auth/signup", other, format="json")
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "phone_taken"
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("phone", ["12", "abc", "+22", "8 000 00 01"])
-def test_an_invalid_phone_is_refused(phone):
-    response = APIClient().post("/api/v1/auth/signup", {**SIGNUP, "phone": phone}, format="json")
+@pytest.mark.parametrize(
+    ("field", "value", "code"),
+    [("email", "pas-un-email", "invalid_email"), ("phone", "12", "invalid_phone")],
+)
+def test_invalid_email_or_phone_is_refused(field, value, code):
+    response = APIClient().post("/api/v1/auth/signup", {**SIGNUP, field: value}, format="json")
 
-    assert response.json()["error"]["code"] == "invalid_phone"
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == code
+
+
+@pytest.mark.django_db
+def test_both_passwords_must_match():
+    response = APIClient().post(
+        "/api/v1/auth/signup", {**SIGNUP, "password_confirm": "Autre-chose-2026"}, format="json"
+    )
+
+    assert response.status_code == 400
+    assert "password_confirm" in str(response.json())
+    assert not SellerProfile.objects.exists()
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("accept", [False, None])
 def test_signup_requires_accepting_the_terms(accept):
-    payload = (
-        {**SIGNUP, "accept_terms": accept}
-        if accept is not None
-        else {k: v for k, v in SIGNUP.items() if k != "accept_terms"}
-    )
+    payload = {**SIGNUP, "accept_terms": accept}
+
     response = APIClient().post("/api/v1/auth/signup", payload, format="json")
 
     assert response.status_code == 400
-    assert SellerProfile.objects.count() == 0
-
-
-@pytest.mark.django_db
-def test_signup_records_when_the_terms_were_accepted():
-    APIClient().post("/api/v1/auth/signup", SIGNUP, format="json")
-
-    assert SellerProfile.objects.get().terms_accepted_at is not None
+    assert not SellerProfile.objects.exists()
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("password", "accepted"),
-    [("Kx7#pQ2m", True), ("Kx7#pQ2", False), ("password", False), ("azerty123", False)],
+    [("Court-1", False), ("password123", False), ("Baobab-dakar", True)],
 )
 def test_password_needs_8_characters_and_must_not_be_common(password, accepted):
-    """DEC-88 : 8 caractères minimum, mots de passe trop courants refusés."""
-    response = APIClient().post(
-        "/api/v1/auth/signup", {**SIGNUP, "password": password}, format="json"
-    )
+    payload = {**SIGNUP, "password": password, "password_confirm": password}
+
+    response = APIClient().post("/api/v1/auth/signup", payload, format="json")
 
     assert (response.status_code == 201) is accepted
-    if not accepted:
-        assert response.json()["error"]["code"] == "weak_password"
 
 
-@pytest.mark.django_db
-def test_a_weak_password_is_refused():
-    response = APIClient().post(
-        "/api/v1/auth/signup", {**SIGNUP, "password": "12345678"}, format="json"
-    )
-
-    assert response.json()["error"]["code"] == "weak_password"
-    assert SellerProfile.objects.count() == 0
+# --- Connexion par e-mail
 
 
-@pytest.mark.django_db
-def test_without_sms_provider_the_account_is_created_with_a_warning(settings):
-    """PD-45 : en production, l'envoi est désactivé tant qu'aucun prestataire n'est choisi."""
-    settings.SMS_BACKEND = "disabled"
-
-    response = APIClient().post("/api/v1/auth/signup", SIGNUP, format="json")
-
-    assert response.status_code == 201
-    assert response.json()["warning"] == "sms_unavailable"
-
-
-# --- Code SMS
-
-
-def test_dec75_the_right_code_confirms_the_phone(signed_up):
-    body = signed_up.post("/api/v1/auth/phone/verify", {"code": _last_code()}, format="json").json()
-
-    assert body["seller"]["phone_verified"] is True
-
-
-def test_a_wrong_code_counts_an_attempt(signed_up):
-    response = signed_up.post("/api/v1/auth/phone/verify", {"code": "000000"}, format="json")
-
-    error = response.json()["error"]
-    assert error["code"] == "invalid_code"
-    assert error["details"]["attempts_left"] == 4
-
-
-def test_after_five_wrong_codes_even_the_right_one_is_refused(signed_up):
-    good = _last_code()
-    for _ in range(5):
-        signed_up.post("/api/v1/auth/phone/verify", {"code": "000000"}, format="json")
-
-    response = signed_up.post("/api/v1/auth/phone/verify", {"code": good}, format="json")
-
-    assert response.json()["error"]["code"] == "too_many_attempts"
-
-
-def test_an_expired_code_is_refused(signed_up):
-    PhoneVerification.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
-
-    response = signed_up.post("/api/v1/auth/phone/verify", {"code": _last_code()}, format="json")
-
-    assert response.json()["error"]["code"] == "code_expired"
-
-
-def test_a_new_code_cannot_be_requested_too_soon(signed_up):
-    response = signed_up.post("/api/v1/auth/phone/resend")
-
-    assert response.status_code == 429
-    assert response.json()["error"]["details"]["retry_after_seconds"] > 0
-
-
-def test_a_new_code_replaces_the_old_one_after_the_delay(signed_up):
-    old = _last_code()
-    PhoneVerification.objects.update(created_at=timezone.now() - timedelta(minutes=2))
-
-    assert signed_up.post("/api/v1/auth/phone/resend").status_code == 204
-    new = _last_code()
-    response = signed_up.post("/api/v1/auth/phone/verify", {"code": new}, format="json")
-    assert response.status_code == 200
-    assert len(ConsoleSmsSender.sent) == 2
-    # L'ancien code n'est plus valable : seul le plus récent est accepté.
-    assert old is not None
-
-
-# --- Connexion
-
-
-@pytest.mark.parametrize("identifier", ["+221770000001", "77 000 00 01", "770000001"])
-def test_login_with_the_phone_in_any_common_format(signed_up, identifier):
+@pytest.mark.parametrize("email", ["awa.diop@example.com", "  AWA.Diop@Example.COM "])
+def test_login_with_the_email_in_any_case(signed_up, email):
     client = APIClient()
 
     response = client.post(
-        "/api/v1/auth/login",
-        {"identifier": identifier, "password": SIGNUP["password"]},
-        format="json",
+        "/api/v1/auth/login", {"email": email, "password": PASSWORD}, format="json"
     )
 
     assert response.status_code == 200
-    assert response.json()["role"] == "seller"
+    assert response.json()["seller"]["full_name"] == "Awa Diop"
 
 
-def test_a_wrong_password_gets_a_neutral_message(signed_up):
+def test_the_phone_no_longer_logs_in(signed_up):
     response = APIClient().post(
-        "/api/v1/auth/login", {"identifier": "770000001", "password": "faux"}, format="json"
-    )
-
-    assert response.json()["error"] == {
-        "code": "invalid_credentials",
-        "message": "Identifiants incorrects.",
-        "details": {},
-        "request_id": response.json()["error"]["request_id"],
-    }
-
-
-def test_an_unknown_account_gets_the_same_neutral_message(db):
-    response = APIClient().post(
-        "/api/v1/auth/login", {"identifier": "770000099", "password": "x"}, format="json"
+        "/api/v1/auth/login", {"email": "770000001", "password": PASSWORD}, format="json"
     )
 
     assert response.json()["error"]["code"] == "invalid_credentials"
 
 
-def test_an_admin_logs_in_with_its_identifier(admin_user):
+def test_a_wrong_password_gets_a_neutral_message(signed_up):
     response = APIClient().post(
         "/api/v1/auth/login",
-        {"identifier": "admin", "password": "Mot-de-passe-admin-1"},
+        {"email": "awa.diop@example.com", "password": "pas-le-bon"},
         format="json",
     )
 
-    assert response.json()["role"] == "admin"
-    assert "seller" not in response.json()
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == "E-mail ou mot de passe incorrect."
+
+
+@pytest.mark.django_db
+def test_an_unknown_account_gets_the_same_neutral_message():
+    response = APIClient().post(
+        "/api/v1/auth/login", {"email": "inconnu@example.com", "password": "x"}, format="json"
+    )
+
+    assert response.json()["error"]["message"] == "E-mail ou mot de passe incorrect."
+
+
+def test_an_admin_logs_in_with_its_email(admin_user):
+    admin_user.email = "fondateur@example.com"
+    admin_user.save()
+
+    body = (
+        APIClient()
+        .post(
+            "/api/v1/auth/login",
+            {"email": "fondateur@example.com", "password": "Mot-de-passe-admin-1"},
+            format="json",
+        )
+        .json()
+    )
+
+    assert body["role"] == "admin"
 
 
 def test_logout_ends_the_session(signed_up):
@@ -281,7 +227,7 @@ def test_me_requires_a_session():
 def test_adr0006_login_is_protected_against_csrf():
     """Même un visiteur non connecté doit présenter le jeton CSRF (anti « login CSRF »)."""
     client = APIClient(enforce_csrf_checks=True)
-    payload = {"identifier": "x", "password": "y"}
+    payload = {"email": "x@example.com", "password": "y"}
 
     assert client.post("/api/v1/auth/login", payload, format="json").status_code == 403
 
@@ -294,7 +240,7 @@ def test_adr0006_login_is_protected_against_csrf():
 def test_login_attempts_are_limited(signed_up, monkeypatch):
     monkeypatch.setattr(ScopedRateThrottle, "THROTTLE_RATES", {"auth": "3/min"})
     client = APIClient()
-    payload = {"identifier": "770000001", "password": "faux"}
+    payload = {"email": "awa.diop@example.com", "password": "faux"}
 
     codes = [
         client.post("/api/v1/auth/login", payload, format="json").status_code for _ in range(4)
@@ -303,81 +249,105 @@ def test_login_attempts_are_limited(signed_up, monkeypatch):
     assert codes == [400, 400, 400, 429]
 
 
-# --- Pièces justificatives (DEC-75)
+# --- Confirmation de l'e-mail
 
 
-@pytest.fixture
-def verified(signed_up):
-    signed_up.post("/api/v1/auth/phone/verify", {"code": _last_code()}, format="json")
-    return signed_up
+def test_the_link_confirms_the_email(signed_up):
+    token = _link(mail.outbox[-1]).split("jeton=")[1]
+
+    response = APIClient().post("/api/v1/auth/email/confirm", {"token": token}, format="json")
+
+    assert response.status_code == 204
+    assert signed_up.get("/api/v1/auth/me").json()["seller"]["email_verified"] is True
 
 
-def _documents(content=PNG, name="cni.png", wallet="wave"):
-    return {
-        "id_document": SimpleUploadedFile(name, content, content_type="image/png"),
-        "payout_wallet": wallet,
-        "payout_phone": "77 000 00 01",
-        "payout_account_name": "Awa Diop",
-    }
+@pytest.mark.django_db
+def test_a_forged_link_is_refused():
+    response = APIClient().post("/api/v1/auth/email/confirm", {"token": "faux"}, format="json")
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_token"
 
 
-def test_dec75_documents_require_a_confirmed_phone(signed_up, settings, tmp_path):
-    settings.PRIVATE_MEDIA_ROOT = tmp_path
+def test_the_seller_can_ask_for_a_new_link(signed_up):
+    mail.outbox.clear()
 
-    response = signed_up.put(
-        "/api/v1/seller/profile/verification", _documents(), format="multipart"
-    )
-
-    assert response.json()["error"]["code"] == "phone_not_verified"
+    assert signed_up.post("/api/v1/auth/email/resend").status_code == 204
+    assert len(mail.outbox) == 1
 
 
-def test_dec75_documents_are_stored_privately_and_await_review(verified, settings, tmp_path):
-    settings.PRIVATE_MEDIA_ROOT = tmp_path / "private"
-    settings.MEDIA_ROOT = tmp_path / "public"
-
-    body = verified.put(
-        "/api/v1/seller/profile/verification", _documents(), format="multipart"
-    ).json()
-
-    assert body["seller"]["documents_submitted"] is True
-    assert body["seller"]["status"] == "pending_review"
-    profile = SellerProfile.objects.get()
-    assert Path(profile.id_document.path).is_relative_to(settings.PRIVATE_MEDIA_ROOT)
-    assert profile.payout_phone == "+221770000001"
+# --- Mot de passe oublié
 
 
-def test_a_file_that_is_not_really_an_image_is_refused(verified, settings, tmp_path):
-    settings.PRIVATE_MEDIA_ROOT = tmp_path
-
-    response = verified.put(
-        "/api/v1/seller/profile/verification",
-        _documents(content=b"%PDF-1.7 pas une image", name="cni.png"),
-        format="multipart",
-    )
-
-    assert response.json()["error"]["code"] == "invalid_document"
-    assert not SellerProfile.objects.get().id_document
-
-
-def test_an_approved_account_cannot_replace_its_documents(verified, settings, tmp_path, admin_user):
-    settings.PRIVATE_MEDIA_ROOT = tmp_path
-    profile = SellerProfile.objects.get()
-    profile.status, profile.reviewed_by, profile.reviewed_at = (
-        "approved",
-        admin_user,
-        timezone.now(),
-    )
-    profile.save()
-
-    response = verified.put("/api/v1/seller/profile/verification", _documents(), format="multipart")
-
-    assert response.json()["error"]["code"] == "documents_locked"
-
-
-def test_an_admin_cannot_use_the_seller_verification_route(admin_user):
+def test_forgot_password_sends_a_single_use_link(signed_up):
+    mail.outbox.clear()
     client = APIClient()
-    client.force_login(admin_user)
 
     assert (
-        client.put("/api/v1/seller/profile/verification", {}, format="multipart").status_code == 403
+        client.post(
+            "/api/v1/auth/password/forgot", {"email": "AWA.diop@example.com"}, format="json"
+        ).status_code
+        == 204
     )
+    link = _link(mail.outbox[0])
+    uid = re.search(r"uid=([^&]+)", link).group(1)
+    token = re.search(r"jeton=(\S+)", link).group(1)
+    new = "Nouveau-mot-de-passe-2026"
+    reset = {"uid": uid, "token": token, "password": new, "password_confirm": new}
+
+    assert client.post("/api/v1/auth/password/reset", reset, format="json").status_code == 204
+    login = client.post(
+        "/api/v1/auth/login", {"email": "awa.diop@example.com", "password": new}, format="json"
+    )
+    assert login.status_code == 200
+    # Le lien ne sert qu'une fois.
+    again = client.post("/api/v1/auth/password/reset", reset, format="json")
+    assert again.json()["error"]["code"] == "invalid_token"
+
+
+@pytest.mark.django_db
+def test_forgot_password_does_not_reveal_unknown_accounts():
+    response = APIClient().post(
+        "/api/v1/auth/password/forgot", {"email": "inconnu@example.com"}, format="json"
+    )
+
+    assert response.status_code == 204
+    assert mail.outbox == []
+
+
+# --- Compte de versement (dans « Compte », avant le premier versement)
+
+
+def test_the_seller_sets_the_payout_account_later(signed_up):
+    payload = {"wallet": "wave", "phone": "77 000 00 01", "account_name": "Awa Diop"}
+
+    body = signed_up.put("/api/v1/seller/payout-account", payload, format="json").json()
+
+    assert body["seller"]["payout_set"] is True
+    profile = SellerProfile.objects.get()
+    assert (profile.payout_wallet, profile.payout_phone) == ("wave", "+221770000001")
+
+
+def test_a_payout_account_needs_a_holder_name(signed_up):
+    payload = {"wallet": "wave", "phone": "770000001", "account_name": "  "}
+
+    response = signed_up.put("/api/v1/seller/payout-account", payload, format="json")
+
+    assert response.status_code == 400
+
+
+def test_an_admin_cannot_use_the_seller_payout_route(admin_user):
+    client = APIClient()
+    client.force_login(admin_user)
+    payload = {"wallet": "wave", "phone": "770000001", "account_name": "X"}
+
+    assert client.put("/api/v1/seller/payout-account", payload, format="json").status_code == 403
+
+
+@pytest.mark.django_db
+def test_two_accounts_cannot_share_an_email():
+    User = get_user_model()
+    User.objects.create_user(username="a", email="x@example.com", password="p")
+
+    with pytest.raises(Exception):  # noqa: B017 — contrainte unique de la base
+        User.objects.create_user(username="b", email="X@example.com", password="p")

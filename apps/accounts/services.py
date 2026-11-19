@@ -1,10 +1,12 @@
-"""Inscription et vérification des vendeurs (DEC-74, DEC-75).
+"""Inscription et accès des vendeurs (DEC-116, qui remplace en partie DEC-75 et DEC-87).
 
 Règles appliquées :
 - Une inscription publique crée TOUJOURS un e-commerçant, jamais un admin (CLAUDE.md).
-- Le téléphone, normalisé, sert d'identifiant de connexion ; il est confirmé par code SMS.
-- Le compte reste « en attente de validation » : l'admin le valide avant la première commande.
-- Le code SMS n'est jamais stocké en clair ; essais et renvois sont limités.
+- L'e-mail sert d'identifiant de connexion ; il est confirmé par un lien (sans bloquer).
+- Le compte est actif tout de suite : pas de pièce d'identité ni de validation par l'admin.
+- Le compte Wave ou Orange Money se renseigne plus tard, avant le premier versement.
+- Mot de passe oublié : lien envoyé par e-mail, valable une fois et pour une durée limitée.
+- Les fonctions SMS et pièces d'identité restent pour les anciens comptes et un usage futur.
 """
 
 import re
@@ -14,9 +16,16 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.tokens import default_token_generator
+from django.core import signing
+from django.core.exceptions import ValidationError
+from django.core.mail import send_mail
+from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
+from django.utils.encoding import force_bytes, force_str
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
 from apps.accounts.models import PhoneVerification, SellerProfile
 from apps.integrations.sms import get_sms_sender
@@ -62,21 +71,34 @@ def _hash_code(seller_id: int, code: str) -> str:
     return salted_hmac("visend.phone-code", f"{seller_id}:{code}").hexdigest()
 
 
+def normalize_email(raw: str) -> str:
+    email = (raw or "").strip().lower()
+    try:
+        validate_email(email)
+    except ValidationError as exc:
+        raise AccountError("invalid_email", "Adresse e-mail invalide.") from exc
+    return email
+
+
 def register_seller(
-    *, full_name: str, phone: str, legal_status: str, password: str, accept_terms: bool
+    *, full_name: str, email: str, phone: str, password: str, accept_terms: bool
 ) -> SellerProfile:
+    """DEC-116 : nom, e-mail, téléphone, mot de passe. Compte actif tout de suite."""
     if accept_terms is not True:  # DEC-90 : case obligatoire
         raise AccountError("terms_required", "Acceptez les conditions d'utilisation.")
+    email = normalize_email(email)
     phone = normalize_phone(phone)
-    if legal_status not in SellerProfile.LegalStatus.values:
-        raise AccountError("invalid_legal_status", "Statut juridique invalide.")
     User = get_user_model()
-    candidate = User(username=phone, first_name=full_name[:150])
+    if User.objects.filter(email__iexact=email).exists():
+        raise AccountError("email_taken", "Cette adresse e-mail est déjà utilisée.")
+    candidate = User(username=phone, email=email, first_name=full_name[:150])
     validate_password(password, user=candidate)  # lève ValidationError, traitée par l'API
+    now = timezone.now()
     try:
         with transaction.atomic():
             user = User.objects.create_user(
                 username=phone,
+                email=email,
                 password=password,
                 first_name=full_name[:150],
                 role=User.Role.SELLER,  # jamais admin
@@ -84,13 +106,109 @@ def register_seller(
             seller = SellerProfile.objects.create(
                 user=user,
                 full_name=full_name,
-                legal_status=legal_status,
+                # DEC-116 : plus de choix particulier / entreprise pour l'instant.
+                legal_status=SellerProfile.LegalStatus.INDIVIDUAL,
                 phone=phone,
-                terms_accepted_at=timezone.now(),
+                terms_accepted_at=now,
+                # Actif tout de suite (activation automatique, sans admin).
+                status=SellerProfile.Status.APPROVED,
+                reviewed_at=now,
             )
     except IntegrityError as exc:
-        raise AccountError("phone_taken", "Ce numéro est déjà utilisé.") from exc
-    send_phone_code(seller)
+        if SellerProfile.objects.filter(phone=phone).exists():
+            raise AccountError("phone_taken", "Ce numéro est déjà utilisé.") from exc
+        raise AccountError("email_taken", "Cette adresse e-mail est déjà utilisée.") from exc
+    send_email_confirmation(user)
+    return seller
+
+
+# --- Confirmation de l'e-mail (DEC-116)
+
+_EMAIL_SALT = "visend.email-confirmation"
+EMAIL_TOKEN_MAX_AGE = 7 * 24 * 3600  # 7 jours
+
+
+def send_email_confirmation(user) -> None:
+    token = signing.dumps({"u": str(user.public_id), "e": user.email}, salt=_EMAIL_SALT)
+    link = f"{settings.FRONTEND_URL}/confirmer-email?jeton={token}"
+    send_mail(
+        "Confirmez votre adresse e-mail VISEND",
+        f"Bonjour,\n\nConfirmez votre adresse e-mail en ouvrant ce lien :\n{link}\n\n"
+        "Si vous n'avez pas créé de compte VISEND, ignorez ce message.",
+        None,
+        [user.email],
+    )
+
+
+def confirm_email(token: str) -> SellerProfile:
+    try:
+        data = signing.loads(token, salt=_EMAIL_SALT, max_age=EMAIL_TOKEN_MAX_AGE)
+    except signing.BadSignature as exc:
+        raise AccountError("invalid_token", "Lien invalide ou expiré.") from exc
+    seller = (
+        SellerProfile.objects.select_related("user")
+        .filter(user__public_id=data.get("u"), user__email__iexact=data.get("e", ""))
+        .first()
+    )
+    if seller is None:
+        raise AccountError("invalid_token", "Lien invalide ou expiré.")
+    if seller.email_verified_at is None:
+        seller.email_verified_at = timezone.now()
+        seller.save(update_fields=["email_verified_at", "updated_at"])
+    return seller
+
+
+# --- Mot de passe oublié (DEC-116, remplace la réinitialisation par SMS de DEC-87)
+
+
+def send_password_reset(email: str) -> None:
+    """Envoie un lien s'il existe un compte actif pour cette adresse ; sinon ne fait rien
+    (la réponse de l'API est la même : on ne révèle pas si le compte existe)."""
+    user = (
+        get_user_model().objects.filter(email__iexact=(email or "").strip(), is_active=True).first()
+    )
+    if user is None:
+        return
+    uid = urlsafe_base64_encode(force_bytes(user.pk))
+    token = default_token_generator.make_token(user)
+    link = f"{settings.FRONTEND_URL}/mot-de-passe/nouveau?uid={uid}&jeton={token}"
+    send_mail(
+        "Choisir un nouveau mot de passe VISEND",
+        f"Bonjour,\n\nPour choisir un nouveau mot de passe, ouvrez ce lien :\n{link}\n\n"
+        "Ce lien ne sert qu'une fois. Si vous n'avez rien demandé, ignorez ce message.",
+        None,
+        [user.email],
+    )
+
+
+def reset_password(uid: str, token: str, password: str):
+    User = get_user_model()
+    try:
+        user = User.objects.get(pk=force_str(urlsafe_base64_decode(uid)))
+    except (User.DoesNotExist, ValueError, TypeError, OverflowError) as exc:
+        raise AccountError("invalid_token", "Lien invalide ou expiré.") from exc
+    if not default_token_generator.check_token(user, token):
+        raise AccountError("invalid_token", "Lien invalide ou expiré.")
+    validate_password(password, user=user)  # lève ValidationError, traitée par l'API
+    user.set_password(password)
+    user.save(update_fields=["password"])
+    return user
+
+
+# --- Compte de versement, renseigné dans « Compte » avant le premier versement (DEC-116)
+
+
+def set_payout_account(seller: SellerProfile, *, wallet: str, phone: str, account_name: str):
+    if wallet not in SellerProfile.PayoutWallet.values:
+        raise AccountError("invalid_wallet", "Choisissez Wave ou Orange Money.")
+    if not account_name.strip():
+        raise AccountError("account_name_required", "Indiquez le nom du titulaire du compte.")
+    seller.payout_wallet = wallet
+    seller.payout_phone = normalize_phone(phone)
+    seller.payout_account_name = account_name.strip()[:150]
+    seller.save(
+        update_fields=["payout_wallet", "payout_phone", "payout_account_name", "updated_at"]
+    )
     return seller
 
 

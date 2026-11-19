@@ -160,6 +160,13 @@ API_DOCS_ENABLED = os.environ.get("API_DOCS_ENABLED", "false").lower() == "true"
 # Envoi des SMS (DEC-75, prestataire à choisir : PD-45). « console » écrit le code dans les logs :
 # réservé au développement local et aux tests. « disabled » refuse tout envoi.
 SMS_BACKEND = os.environ.get("SMS_BACKEND", "console")
+
+# DEC-116 : e-mails (confirmation d'adresse, mot de passe oublié). En développement, ils
+# s'affichent dans les journaux du serveur ; le prestataire de production reste à choisir.
+EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "VISEND <no-reply@visend.local>")
+# Adresse du site, pour les liens envoyés par e-mail.
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173").rstrip("/")
 # Code SMS : PROPOSITION — NON VALIDÉE (valeurs à confirmer avec le prestataire, PD-45).
 PHONE_CODE_TTL_SECONDS = 10 * 60
 PHONE_CODE_MAX_ATTEMPTS = 5

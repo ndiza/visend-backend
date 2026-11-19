@@ -4,6 +4,7 @@ from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Lower
 
 from apps.core.models import PublicIdModel, TimeStampedModel
 from apps.core.storage import PrivateMediaStorage
@@ -28,6 +29,11 @@ class User(AbstractUser):
         constraints = [
             models.CheckConstraint(
                 condition=Q(role__in=["seller", "admin"]), name="user_role_valid"
+            ),
+            # DEC-116 : l'e-mail sert à se connecter, il est donc unique (sans tenir compte
+            # des majuscules). Les anciens comptes sans e-mail restent permis.
+            models.UniqueConstraint(
+                Lower("email"), condition=~Q(email=""), name="user_email_unique_ci"
             ),
         ]
 
@@ -67,6 +73,8 @@ class SellerProfile(PublicIdModel, TimeStampedModel):
     legal_status = models.CharField(max_length=16, choices=LegalStatus.choices)
     phone = models.CharField(max_length=20, unique=True)
     phone_verified_at = models.DateTimeField(null=True, blank=True)
+    # DEC-116 : confirmation de l'e-mail par un lien. Ne bloque rien (compte actif tout de suite).
+    email_verified_at = models.DateTimeField(null=True, blank=True)
     # DEC-90 : preuve de l'acceptation des conditions d'utilisation à l'inscription.
     # Vide pour les comptes créés avant cette règle.
     terms_accepted_at = models.DateTimeField(null=True, blank=True)
@@ -100,11 +108,11 @@ class SellerProfile(PublicIdModel, TimeStampedModel):
                 condition=Q(status__in=["pending_review", "approved", "rejected", "suspended"]),
                 name="seller_profile_status_valid",
             ),
-            # DEC-75 : un compte validé a forcément été revu par un admin, à une date connue.
+            # Un compte validé l'a été à une date connue. DEC-116 : sans admin (reviewed_by
+            # vide) quand il est activé automatiquement à l'inscription.
             models.CheckConstraint(
-                condition=~Q(status="approved")
-                | Q(reviewed_at__isnull=False, reviewed_by__isnull=False),
-                name="seller_profile_approved_is_reviewed",
+                condition=~Q(status="approved") | Q(reviewed_at__isnull=False),
+                name="seller_profile_approved_has_date",
             ),
         ]
 

@@ -17,9 +17,10 @@ class Command(BaseCommand):
     help = "Crée un administrateur VISEND et affiche son mot de passe une seule fois."
 
     def add_arguments(self, parser):
-        parser.add_argument("username", help="Identifiant de connexion (lettres, pas un numéro)")
+        parser.add_argument("username", help="Identifiant interne (lettres, pas un numéro)")
+        parser.add_argument("--email", required=True, help="Adresse e-mail de connexion (DEC-116)")
 
-    def handle(self, *args, username, **options):
+    def handle(self, *args, username, email, **options):
         User = get_user_model()
         username = username.strip()
         if not username or not any(c.isalpha() for c in username):
@@ -27,11 +28,15 @@ class Command(BaseCommand):
             raise CommandError("L'identifiant doit contenir au moins une lettre.")
         if User.objects.filter(username=username).exists():
             raise CommandError(f"Le compte « {username} » existe déjà : rien n'a été modifié.")
+        email = email.strip().lower()
+        if User.objects.filter(email__iexact=email).exists():
+            raise CommandError(f"L'adresse « {email} » est déjà utilisée : rien n'a été modifié.")
         password = secrets.token_urlsafe(PASSWORD_BYTES)
         candidate = User(username=username)
         validate_password(password, user=candidate)
         User.objects.create_user(
             username=username,
+            email=email,
             password=password,
             role=User.Role.ADMIN,
             is_staff=False,  # l'admin Django reste réservé aux superutilisateurs

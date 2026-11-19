@@ -10,7 +10,7 @@ pytestmark = pytest.mark.django_db
 
 def _run(username):
     out = StringIO()
-    call_command("create_admin", username, stdout=out)
+    call_command("create_admin", username, email=f"{username}@example.com", stdout=out)
     return out.getvalue()
 
 
@@ -23,7 +23,9 @@ def test_creates_an_admin_who_can_use_the_admin_api():
     assert not user.is_staff and not user.is_superuser
     client = APIClient()
     login = client.post(
-        "/api/v1/auth/login", {"identifier": "fondateur", "password": password}, format="json"
+        "/api/v1/auth/login",
+        {"email": "fondateur@example.com", "password": password},
+        format="json",
     )
     assert login.status_code == 200
     assert client.get("/api/v1/admin/sellers").status_code == 200
