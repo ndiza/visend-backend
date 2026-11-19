@@ -4,6 +4,8 @@ from rest_framework.routers import SimpleRouter
 from apps.orders.api.admin_home import (
     AdminDashboardView,
     AdminIndicatorsView,
+    AdminStatsTimelineView,
+    AdminStatsTopView,
     ReceivingAccountsView,
 )
 from apps.orders.api.admin_views import AdminOrderViewSet
@@ -18,6 +20,8 @@ urlpatterns = [
     *router.urls,
     path("admin/dashboard", AdminDashboardView.as_view(), name="admin-dashboard"),
     path("admin/indicators", AdminIndicatorsView.as_view(), name="admin-indicators"),
+    path("admin/stats/timeline", AdminStatsTimelineView.as_view(), name="admin-stats-timeline"),
+    path("admin/stats/top", AdminStatsTopView.as_view(), name="admin-stats-top"),
     path("seller/indicators", SellerIndicatorsView.as_view(), name="seller-indicators"),
     path(
         "admin/settings/receiving-accounts",

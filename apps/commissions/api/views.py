@@ -1,9 +1,6 @@
 """Commissions et versements : côté admin (SC-38) et côté vendeur (SC-17)."""
 
-from datetime import datetime, timedelta
-
 from django.db.models import Count, Min, Sum
-from django.db.models.functions import TruncDay, TruncMonth, TruncWeek, TruncYear
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import mixins, serializers, status, viewsets
@@ -22,6 +19,7 @@ from apps.commissions.services import (
     outstanding_charges_xof,
 )
 from apps.core.exceptions import error_response
+from apps.core.periods import TIMELINE_SCALES, period_starts
 from apps.core.permissions import IsAdminRole, IsSeller
 
 
@@ -271,33 +269,6 @@ class SellerCommissionSummaryView(APIView):
         )
 
 
-# Graphique de l'accueil vendeur : nombre de périodes affichées pour chaque échelle.
-TIMELINE_SCALES = {
-    "day": (TruncDay, 30),
-    "week": (TruncWeek, 12),
-    "month": (TruncMonth, 12),
-    "year": (TruncYear, 5),
-}
-
-
-def _period_starts(scale: str, count: int, now: datetime) -> list[datetime]:
-    """Débuts des `count` dernières périodes, de la plus ancienne à la courante (UTC = Dakar)."""
-    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    if scale == "day":
-        return [day - timedelta(days=i) for i in range(count - 1, -1, -1)]
-    if scale == "week":
-        monday = day - timedelta(days=day.weekday())
-        return [monday - timedelta(weeks=i) for i in range(count - 1, -1, -1)]
-    if scale == "month":
-        starts, cursor = [], day.replace(day=1)
-        for _ in range(count):
-            starts.append(cursor)
-            cursor = (cursor - timedelta(days=1)).replace(day=1)
-        return starts[::-1]
-    year = day.replace(month=1, day=1)
-    return [year.replace(year=year.year - i) for i in range(count - 1, -1, -1)]
-
-
 class SellerCommissionTimelineView(APIView):
     """Accueil vendeur : commissions gagnées par jour, semaine, mois ou année.
 
@@ -339,7 +310,7 @@ class SellerCommissionTimelineView(APIView):
                 {"scale": scale},
             )
         trunc, count = TIMELINE_SCALES[scale]
-        starts = _period_starts(scale, count, timezone.now())
+        starts = period_starts(scale, count, timezone.now())
         rows = (
             Commission.objects.filter(seller=request.user.seller_profile, created_at__gte=starts[0])
             .annotate(period=trunc("created_at"))

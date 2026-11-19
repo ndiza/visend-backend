@@ -5,8 +5,8 @@ from datetime import timedelta
 from django.db import transaction
 from django.db.models import Count, Max
 from django.utils import timezone
-from drf_spectacular.utils import extend_schema, inline_serializer
-from rest_framework import serializers
+from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
+from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -14,6 +14,8 @@ from apps.accounts.models import SellerProfile
 from apps.audit.services import record
 from apps.catalog.models import CatalogSettings, Product
 from apps.commissions.models import Commission
+from apps.core.exceptions import error_response
+from apps.core.periods import TIMELINE_SCALES
 from apps.core.permissions import IsAdminRole
 from apps.logistics.models import ReceivingAccounts
 from apps.logistics.selectors import refusal_stats_for
@@ -21,6 +23,7 @@ from apps.orders.api.admin_views import CASH_REMITTANCE_DELAY
 from apps.orders.api.serializers import label_for
 from apps.orders.finance import month_finance
 from apps.orders.models import Order, OrderStatusEvent
+from apps.orders.stats import admin_timeline, admin_top
 from apps.subscriptions.models import Subscription
 from apps.subscriptions.selectors import _PAID_STATUSES as PAID_STATUSES
 from apps.subscriptions.selectors import last_paid_subscription
@@ -293,3 +296,77 @@ class ReceivingAccountsView(APIView):
                 after={"wave": accounts.wave_number, "orange_money": accounts.orange_money_number},
             )
         return Response(ReceivingAccountsSerializer(accounts).data)
+
+
+class AdminStatsTimelineView(APIView):
+    """Accueil admin : commandes et ventes de produits payées par période (graphique)."""
+
+    permission_classes = [IsAdminRole]
+
+    @extend_schema(
+        parameters=[OpenApiParameter("scale", str, enum=list(TIMELINE_SCALES), required=False)],
+        responses=inline_serializer(
+            name="AdminStatsTimeline",
+            fields={
+                "scale": serializers.CharField(),
+                "points": inline_serializer(
+                    name="AdminStatsTimelinePoint",
+                    many=True,
+                    fields={
+                        "start": serializers.DateField(),
+                        "orders": serializers.IntegerField(),
+                        "paid_orders": serializers.IntegerField(),
+                        "sales_xof": serializers.IntegerField(),
+                    },
+                ),
+            },
+        ),
+    )
+    def get(self, request):
+        scale = request.query_params.get("scale", "month")
+        if scale not in TIMELINE_SCALES:
+            return error_response(
+                request,
+                status.HTTP_400_BAD_REQUEST,
+                "invalid_scale",
+                "Échelle inconnue : day, week, month ou year.",
+                {"scale": scale},
+            )
+        return Response({"scale": scale, "points": admin_timeline(scale)})
+
+
+class AdminStatsTopView(APIView):
+    """Accueil admin : produits les plus vendus et meilleurs vendeurs du mois."""
+
+    permission_classes = [IsAdminRole]
+
+    @extend_schema(
+        responses=inline_serializer(
+            name="AdminStatsTop",
+            fields={
+                "products": inline_serializer(
+                    name="AdminTopProduct",
+                    many=True,
+                    fields={
+                        "id": serializers.UUIDField(),
+                        "name": serializers.CharField(),
+                        "units": serializers.IntegerField(),
+                        "sales_xof": serializers.IntegerField(),
+                    },
+                ),
+                "sellers": inline_serializer(
+                    name="AdminTopSeller",
+                    many=True,
+                    fields={
+                        "id": serializers.UUIDField(),
+                        "name": serializers.CharField(),
+                        "orders": serializers.IntegerField(),
+                        "sales_xof": serializers.IntegerField(),
+                        "commissions_xof": serializers.IntegerField(),
+                    },
+                ),
+            },
+        )
+    )
+    def get(self, request):
+        return Response(admin_top())

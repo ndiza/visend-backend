@@ -1941,6 +1941,48 @@ paths:
               schema:
                 $ref: '#/components/schemas/ReceivingAccounts'
           description: ''
+  /api/v1/admin/stats/timeline:
+    get:
+      operationId: v1_admin_stats_timeline_retrieve
+      description: 'Accueil admin : commandes et ventes de produits payées par période
+        (graphique).'
+      parameters:
+      - in: query
+        name: scale
+        schema:
+          type: string
+          enum:
+          - day
+          - month
+          - week
+          - year
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminStatsTimeline'
+          description: ''
+  /api/v1/admin/stats/top:
+    get:
+      operationId: v1_admin_stats_top_retrieve
+      description: 'Accueil admin : produits les plus vendus et meilleurs vendeurs
+        du mois.'
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminStatsTop'
+          description: ''
   /api/v1/admin/subscriptions:
     get:
       operationId: v1_admin_subscriptions_list
@@ -3144,6 +3186,86 @@ components:
       - phone_verified
       - refusals
       - subscription
+    AdminStatsTimeline:
+      type: object
+      properties:
+        scale:
+          type: string
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminStatsTimelinePoint'
+      required:
+      - points
+      - scale
+    AdminStatsTimelinePoint:
+      type: object
+      properties:
+        start:
+          type: string
+          format: date
+        orders:
+          type: integer
+        paid_orders:
+          type: integer
+        sales_xof:
+          type: integer
+      required:
+      - orders
+      - paid_orders
+      - sales_xof
+      - start
+    AdminStatsTop:
+      type: object
+      properties:
+        products:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTopProduct'
+        sellers:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTopSeller'
+      required:
+      - products
+      - sellers
+    AdminTopProduct:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        units:
+          type: integer
+        sales_xof:
+          type: integer
+      required:
+      - id
+      - name
+      - sales_xof
+      - units
+    AdminTopSeller:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        orders:
+          type: integer
+        sales_xof:
+          type: integer
+        commissions_xof:
+          type: integer
+      required:
+      - commissions_xof
+      - id
+      - name
+      - orders
+      - sales_xof
     AdminWorkQueues:
       type: object
       properties:
