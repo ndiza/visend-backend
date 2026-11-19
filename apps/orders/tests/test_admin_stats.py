@@ -115,6 +115,8 @@ def test_top_products_and_sellers_of_the_month(
         ("Lampe", 3, 27_000),
         ("Montre", 1, 15_000),
     ]
+    # Ventes par catégorie : sans catégorie, « Autres ».
+    assert body["categories"] == [{"name": "Autres", "sales_xof": 42_000}]
     first = body["sellers"][0]
     assert (first["name"], first["orders"], first["sales_xof"], first["commissions_xof"]) == (
         "Binta Diallo",
@@ -129,3 +131,20 @@ def test_sellers_and_visitors_cannot_read_admin_stats(seller, seller_client, cli
     for url in (TIMELINE, TOP):
         assert seller_client(seller).get(url).status_code == 403
         assert client.get(url).status_code in (401, 403)
+
+
+@pytest.mark.django_db
+def test_sales_by_category(frozen, admin, make_order, product, lamp):
+    from apps.catalog.models import Category
+
+    home = Category.objects.get(name="Maison & Cuisine")
+    lamp.category = home
+    lamp.save()
+    nov = datetime(2026, 11, 10, tzinfo=UTC)
+    _sold(make_order, lamp, kept=2, created=nov, paid=nov)
+    _sold(make_order, product, kept=1, created=nov, paid=nov)
+
+    assert admin.get(TOP).json()["categories"] == [
+        {"name": "Maison & Cuisine", "sales_xof": 18_000},
+        {"name": "Autres", "sales_xof": 15_000},
+    ]

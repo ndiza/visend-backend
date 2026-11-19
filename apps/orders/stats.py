@@ -58,13 +58,14 @@ def admin_timeline(scale: str, now: datetime | None = None) -> list[dict]:
 
 
 def admin_top(now: datetime | None = None, limit: int = 5) -> dict:
-    """Produits les plus vendus et meilleurs vendeurs du mois en cours (commandes payées)."""
+    """Produits, vendeurs et catégories du mois en cours (commandes payées)."""
     start, end = _month_bounds(now or timezone.now())
     paid_at = _paid_at(start, end)
     items = OrderItem.objects.filter(order_id__in=paid_at, quantity_kept__gt=0).select_related(
-        "product", "order__seller"
+        "product__category", "order__seller"
     )
     products: dict[int, dict] = {}
+    categories: dict[str, int] = defaultdict(int)
     sellers: dict[int, dict] = {}
     for item in items:
         kept = item.quantity_kept
@@ -79,6 +80,9 @@ def admin_top(now: datetime | None = None, limit: int = 5) -> dict:
         )
         p["units"] += kept
         p["sales_xof"] += item.unit_price_xof * kept
+        # DEC-114 : rayon du produit, « Autres » sans catégorie.
+        category = item.product.category.name if item.product.category else "Autres"
+        categories[category] += item.unit_price_xof * kept
         seller = item.order.seller
         s = sellers.setdefault(
             seller.pk,
@@ -99,4 +103,8 @@ def admin_top(now: datetime | None = None, limit: int = 5) -> dict:
         ({**s, "orders": len(s["orders"])} for s in sellers.values()),
         key=lambda s: (-s["sales_xof"], s["name"]),
     )[:limit]
-    return {"products": top_products, "sellers": top_sellers}
+    by_category = [
+        {"name": name, "sales_xof": amount}
+        for name, amount in sorted(categories.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    return {"products": top_products, "sellers": top_sellers, "categories": by_category}

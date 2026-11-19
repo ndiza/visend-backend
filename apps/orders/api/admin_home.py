@@ -365,6 +365,14 @@ class AdminStatsTopView(APIView):
                         "commissions_xof": serializers.IntegerField(),
                     },
                 ),
+                "categories": inline_serializer(
+                    name="AdminTopCategory",
+                    many=True,
+                    fields={
+                        "name": serializers.CharField(),
+                        "sales_xof": serializers.IntegerField(),
+                    },
+                ),
             },
         )
     )

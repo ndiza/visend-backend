@@ -3226,9 +3226,24 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AdminTopSeller'
+        categories:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTopCategory'
       required:
+      - categories
       - products
       - sellers
+    AdminTopCategory:
+      type: object
+      properties:
+        name:
+          type: string
+        sales_xof:
+          type: integer
+      required:
+      - name
+      - sales_xof
     AdminTopProduct:
       type: object
       properties:
