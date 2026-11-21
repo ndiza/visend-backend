@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: VISEND API
+  title: Access Digital Groupe API
   version: 0.1.0
 paths:
   /api/v1/admin/categories:
@@ -3481,7 +3481,7 @@ components:
       - external_carrier
       type: string
       description: |-
-        * `visend_courier` - Livreur VISEND
+        * `visend_courier` - Livreur Access Digital Groupe
         * `external_carrier` - Transporteur extérieur
     CatalogSection:
       type: object

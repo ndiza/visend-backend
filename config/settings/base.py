@@ -137,7 +137,7 @@ REST_FRAMEWORK = {
 }
 
 SPECTACULAR_SETTINGS = {
-    "TITLE": "VISEND API",
+    "TITLE": "Access Digital Groupe API",
     "VERSION": "0.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
     # Noms explicites des énumérations « status » pour un contrat d'API lisible (ADR-0011).
@@ -164,7 +164,9 @@ SMS_BACKEND = os.environ.get("SMS_BACKEND", "console")
 # DEC-116 : e-mails (confirmation d'adresse, mot de passe oublié). En développement, ils
 # s'affichent dans les journaux du serveur ; le prestataire de production reste à choisir.
 EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
-DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "VISEND <no-reply@visend.local>")
+DEFAULT_FROM_EMAIL = os.environ.get(
+    "DEFAULT_FROM_EMAIL", "Access Digital Groupe <no-reply@visend.local>"
+)
 # Adresse du site, pour les liens envoyés par e-mail.
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173").rstrip("/")
 # Code SMS : PROPOSITION — NON VALIDÉE (valeurs à confirmer avec le prestataire, PD-45).

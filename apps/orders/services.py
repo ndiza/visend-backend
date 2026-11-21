@@ -333,7 +333,8 @@ def cancel_order_by_seller(seller: SellerProfile, order: Order) -> Order:
     if order.status not in SELLER_CANCELLABLE:
         raise OrderError(
             "cancellation_not_allowed",
-            "La commande est déjà en préparation : seul VISEND peut encore l'annuler.",
+            "La commande est déjà en préparation : seul Access Digital Groupe"
+            " peut encore l'annuler.",
             {"status": order.status},
         )
     return transition(order, S.CANCELLED, actor=seller.user)

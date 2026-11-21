@@ -44,7 +44,7 @@ class Order(PublicIdModel, TimeStampedModel):
         RETURNED = "returned", "Retournée"
 
     class CarrierKind(models.TextChoices):
-        VISEND_COURIER = "visend_courier", "Livreur VISEND"
+        VISEND_COURIER = "visend_courier", "Livreur Access Digital Groupe"
         EXTERNAL_CARRIER = "external_carrier", "Transporteur extérieur"
 
     seller = models.ForeignKey(SellerProfile, on_delete=models.PROTECT, related_name="orders")

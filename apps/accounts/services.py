@@ -132,9 +132,9 @@ def send_email_confirmation(user) -> None:
     token = signing.dumps({"u": str(user.public_id), "e": user.email}, salt=_EMAIL_SALT)
     link = f"{settings.FRONTEND_URL}/confirmer-email?jeton={token}"
     send_mail(
-        "Confirmez votre adresse e-mail VISEND",
+        "Confirmez votre adresse e-mail Access Digital Groupe",
         f"Bonjour,\n\nConfirmez votre adresse e-mail en ouvrant ce lien :\n{link}\n\n"
-        "Si vous n'avez pas créé de compte VISEND, ignorez ce message.",
+        "Si vous n'avez pas créé de compte Access Digital Groupe, ignorez ce message.",
         None,
         [user.email],
     )
@@ -173,7 +173,7 @@ def send_password_reset(email: str) -> None:
     token = default_token_generator.make_token(user)
     link = f"{settings.FRONTEND_URL}/mot-de-passe/nouveau?uid={uid}&jeton={token}"
     send_mail(
-        "Choisir un nouveau mot de passe VISEND",
+        "Choisir un nouveau mot de passe Access Digital Groupe",
         f"Bonjour,\n\nPour choisir un nouveau mot de passe, ouvrez ce lien :\n{link}\n\n"
         "Ce lien ne sert qu'une fois. Si vous n'avez rien demandé, ignorez ce message.",
         None,
@@ -231,7 +231,9 @@ def send_phone_code(seller: SellerProfile) -> None:
         code_hash=_hash_code(seller.pk, code),
         expires_at=now + timedelta(seconds=settings.PHONE_CODE_TTL_SECONDS),
     )
-    get_sms_sender().send(seller.phone, f"VISEND : votre code de confirmation est {code}.")
+    get_sms_sender().send(
+        seller.phone, f"Access Digital Groupe : votre code de confirmation est {code}."
+    )
 
 
 def verify_phone(seller: SellerProfile, code: str) -> SellerProfile:
@@ -284,7 +286,8 @@ def submit_verification_documents(
     if seller.status in (SellerProfile.Status.APPROVED, SellerProfile.Status.SUSPENDED):
         raise AccountError(
             "documents_locked",
-            "Votre compte a déjà été examiné : contactez VISEND pour modifier ces informations.",
+            "Votre compte a déjà été examiné : contactez Access Digital Groupe"
+            " pour modifier ces informations.",
         )
     if not seller.phone_verified_at:
         raise AccountError("phone_not_verified", "Confirmez d'abord votre numéro de téléphone.")

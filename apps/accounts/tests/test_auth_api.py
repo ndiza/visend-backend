@@ -84,6 +84,9 @@ def test_signup_sends_an_email_confirmation_link():
     assert len(mail.outbox) == 1
     assert mail.outbox[0].to == ["awa.diop@example.com"]
     assert "/confirmer-email?jeton=" in _link(mail.outbox[0])
+    # DEC-117 : nouveau nom commercial, l'ancien n'apparaît plus.
+    assert "Access Digital Groupe" in mail.outbox[0].subject
+    assert "VISEND" not in mail.outbox[0].subject + mail.outbox[0].body
 
 
 @pytest.mark.django_db

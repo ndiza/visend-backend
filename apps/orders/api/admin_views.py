@@ -248,7 +248,8 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
                 request,
                 400,
                 "carrier_required",
-                "Choisissez le livreur VISEND ou un transporteur extérieur (DEC-52).",
+                "Choisissez le livreur Access Digital Groupe"
+                " ou un transporteur extérieur (DEC-52).",
             )
         try:
             # Une seule transaction : si l'étape est refusée, le transporteur n'est pas enregistré.
