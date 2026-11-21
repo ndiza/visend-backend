@@ -3272,6 +3272,16 @@ components:
         documents_submitted:
           type: boolean
           readOnly: true
+        email:
+          type: string
+          format: email
+          readOnly: true
+        email_verified:
+          type: boolean
+          readOnly: true
+        payout_set:
+          type: boolean
+          readOnly: true
         created_at:
           type: string
           format: date-time
@@ -3279,9 +3289,12 @@ components:
       required:
       - created_at
       - documents_submitted
+      - email
+      - email_verified
       - full_name
       - id
       - legal_status
+      - payout_set
       - phone
       - phone_verified
     AdminSellerDetail:
@@ -3310,6 +3323,16 @@ components:
         documents_submitted:
           type: boolean
           readOnly: true
+        email:
+          type: string
+          format: email
+          readOnly: true
+        email_verified:
+          type: boolean
+          readOnly: true
+        payout_set:
+          type: boolean
+          readOnly: true
         created_at:
           type: string
           format: date-time
@@ -3332,10 +3355,13 @@ components:
       required:
       - created_at
       - documents_submitted
+      - email
+      - email_verified
       - full_name
       - id
       - legal_status
       - payout
+      - payout_set
       - phone
       - phone_verified
       - refusals

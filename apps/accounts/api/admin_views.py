@@ -31,6 +31,10 @@ class AdminSellerSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(source="public_id", read_only=True)
     phone_verified = serializers.SerializerMethodField()
     documents_submitted = serializers.SerializerMethodField()
+    # DEC-116 : connexion par e-mail, compte de versement ajouté plus tard dans « Compte ».
+    email = serializers.EmailField(source="user.email", read_only=True)
+    email_verified = serializers.SerializerMethodField()
+    payout_set = serializers.SerializerMethodField()
 
     class Meta:
         model = SellerProfile
@@ -43,11 +47,20 @@ class AdminSellerSerializer(serializers.ModelSerializer):
             "review_note",
             "phone_verified",
             "documents_submitted",
+            "email",
+            "email_verified",
+            "payout_set",
             "created_at",
         ]
 
     def get_phone_verified(self, seller) -> bool:
         return seller.phone_verified_at is not None
+
+    def get_email_verified(self, seller) -> bool:
+        return seller.email_verified_at is not None
+
+    def get_payout_set(self, seller) -> bool:
+        return bool(seller.payout_phone)
 
     def get_documents_submitted(self, seller) -> bool:
         return bool(seller.id_document) and bool(seller.payout_phone)
@@ -97,14 +110,14 @@ class AdminSellerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, views
     lookup_value_converter = "uuid"
 
     def get_queryset(self):
-        queryset = SellerProfile.objects.order_by("-created_at", "-id")
+        queryset = SellerProfile.objects.select_related("user").order_by("-created_at", "-id")
         wanted = self.request.query_params.get("status")
         if wanted:
             queryset = queryset.filter(status=wanted)
         search = self.request.query_params.get("search", "").strip()
         if search:
             digits = "".join(c for c in search if c.isdigit())
-            match = Q(full_name__icontains=search)
+            match = Q(full_name__icontains=search) | Q(user__email__icontains=search)
             if len(digits) >= 4:
                 match |= Q(phone__contains=digits)
             queryset = queryset.filter(match)

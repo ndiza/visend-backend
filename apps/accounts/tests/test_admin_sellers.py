@@ -178,3 +178,20 @@ def test_the_seller_sees_the_reason_of_a_rejection(admin_client, candidate, sell
     me = seller_client(candidate).get("/api/v1/auth/me").json()
 
     assert (me["seller"]["status"], me["seller"]["review_note"]) == ("rejected", "Photo illisible")
+
+
+def test_dec116_the_admin_sees_email_and_payout_state(admin_client, make_seller):
+    """DEC-116 : connexion par e-mail ; l'admin voit l'e-mail, sa confirmation et le compte."""
+    seller = make_seller(full_name="Awa Diop")
+    seller.user.email = "awa.diop@example.com"
+    seller.user.save()
+    seller.email_verified_at = timezone.now()
+    seller.save()
+
+    detail = admin_client.get(f"{URL}/{seller.public_id}").json()
+    assert detail["email"] == "awa.diop@example.com"
+    assert detail["email_verified"] is True
+    assert detail["payout_set"] is False
+
+    found = admin_client.get(f"{URL}?search=awa.diop@").json()
+    assert [row["id"] for row in found["results"]] == [str(seller.public_id)]
