@@ -2444,6 +2444,24 @@ paths:
               schema:
                 $ref: '#/components/schemas/SellerIndicators'
           description: ''
+  /api/v1/seller/notifications:
+    get:
+      operationId: v1_seller_notifications_list
+      description: Les 30 derniers événements du vendeur connecté, du plus récent
+        au plus ancien.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SellerNotification'
+          description: ''
   /api/v1/seller/orders:
     get:
       operationId: v1_seller_orders_list
@@ -4806,6 +4824,40 @@ components:
       - id
       - kind
       - size_bytes
+    SellerNotification:
+      type: object
+      properties:
+        id:
+          type: integer
+        kind:
+          $ref: '#/components/schemas/SellerNotificationKindEnum'
+        title:
+          type: string
+        link:
+          type: string
+        amount_xof:
+          type: integer
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - amount_xof
+      - created_at
+      - id
+      - kind
+      - link
+      - title
+    SellerNotificationKindEnum:
+      enum:
+      - order
+      - payout
+      - subscription
+      type: string
+      description: |-
+        * `order` - order
+        * `payout` - payout
+        * `subscription` - subscription
     SellerOrder:
       type: object
       properties:

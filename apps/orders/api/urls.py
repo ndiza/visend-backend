@@ -10,6 +10,7 @@ from apps.orders.api.admin_home import (
 )
 from apps.orders.api.admin_views import AdminOrderViewSet
 from apps.orders.api.seller_indicators import SellerIndicatorsView
+from apps.orders.api.seller_notifications import SellerNotificationsView
 from apps.orders.api.views import SellerOrderViewSet
 
 router = SimpleRouter(trailing_slash=False, use_regex_path=False)
@@ -23,6 +24,7 @@ urlpatterns = [
     path("admin/stats/timeline", AdminStatsTimelineView.as_view(), name="admin-stats-timeline"),
     path("admin/stats/top", AdminStatsTopView.as_view(), name="admin-stats-top"),
     path("seller/indicators", SellerIndicatorsView.as_view(), name="seller-indicators"),
+    path("seller/notifications", SellerNotificationsView.as_view(), name="seller-notifications"),
     path(
         "admin/settings/receiving-accounts",
         ReceivingAccountsView.as_view(),
