@@ -2908,6 +2908,26 @@ paths:
               schema:
                 $ref: '#/components/schemas/Me'
           description: ''
+  /api/v1/seller/subscriptions:
+    get:
+      operationId: v1_seller_subscriptions_list
+      description: |-
+        Historique de facturation du vendeur connecté (page « Mon abonnement »).
+
+        Isolation : uniquement les abonnements de ``request.user`` ; aucun identifiant en entrée.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SellerSubscriptionRow'
+          description: ''
 components:
   schemas:
     Activate:
@@ -5013,6 +5033,50 @@ components:
         * `approved` - Validé
         * `rejected` - Refusé
         * `suspended` - Suspendu
+    SellerSubscriptionRow:
+      type: object
+      description: Une ligne de l'historique de facturation du vendeur (sans référence
+        interne).
+      properties:
+        level:
+          type: integer
+        price_xof:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        starts_at:
+          type: string
+          format: date-time
+          nullable: true
+        ends_at:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          $ref: '#/components/schemas/SellerSubscriptionRowStatusEnum'
+        payments:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
+      required:
+      - level
+      - payments
+      - price_xof
+    SellerSubscriptionRowStatusEnum:
+      enum:
+      - pending
+      - active
+      - expired
+      - cancelled
+      type: string
+      description: |-
+        * `pending` - En attente de paiement
+        * `active` - Active
+        * `expired` - Expirée
+        * `cancelled` - Annulée
     Signup:
       type: object
       properties:

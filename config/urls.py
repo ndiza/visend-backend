@@ -17,7 +17,7 @@ from apps.subscriptions.api.admin_views import (
     AdminSellerSubscriptionsView,
     AdminSubscriptionListView,
 )
-from apps.subscriptions.api.views import SellerAccessView
+from apps.subscriptions.api.views import SellerAccessView, SellerSubscriptionHistoryView
 
 city_router = SimpleRouter(trailing_slash=False, use_regex_path=False)
 city_router.register("admin/cities", AdminCityViewSet, basename="admin-city")
@@ -25,6 +25,11 @@ city_router.register("admin/cities", AdminCityViewSet, basename="admin-city")
 # Endpoints métier (docs/api/api-specification.md).
 api_v1: list = [
     path("seller/access", SellerAccessView.as_view(), name="seller-access"),
+    path(
+        "seller/subscriptions",
+        SellerSubscriptionHistoryView.as_view(),
+        name="seller-subscriptions",
+    ),
     path("admin/plans", AdminPlansView.as_view(), name="admin-plans"),
     path("admin/subscriptions", AdminSubscriptionListView.as_view(), name="admin-subscriptions"),
     path("admin/journal", AdminJournalView.as_view(), name="admin-journal"),

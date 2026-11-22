@@ -4,7 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.permissions import IsSeller
-from apps.subscriptions.models import SubscriptionPlan
+from apps.subscriptions.models import Subscription, SubscriptionPlan
 from apps.subscriptions.selectors import catalog_access_for, renewal_reminder
 
 _AccessSerializer = inline_serializer(
@@ -54,3 +54,38 @@ class SellerAccessView(APIView):
                 ).exists(),
             }
         )
+
+
+class SellerSubscriptionRowSerializer(serializers.ModelSerializer):
+    """Une ligne de l'historique de facturation du vendeur (sans référence interne)."""
+
+    level = serializers.IntegerField(source="plan.level")
+    payments = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Subscription
+        fields = ["level", "price_xof", "starts_at", "ends_at", "status", "payments"]
+
+    def get_payments(self, sub) -> list[dict]:
+        return [
+            {"amount_xof": p.amount_xof, "provider": p.provider, "paid_at": p.paid_at}
+            for p in sub.payments.filter(status="succeeded").order_by("created_at")
+        ]
+
+
+class SellerSubscriptionHistoryView(APIView):
+    """Historique de facturation du vendeur connecté (page « Mon abonnement »).
+
+    Isolation : uniquement les abonnements de ``request.user`` ; aucun identifiant en entrée.
+    """
+
+    permission_classes = [IsSeller]
+
+    @extend_schema(responses=SellerSubscriptionRowSerializer(many=True))
+    def get(self, request):
+        history = (
+            request.user.seller_profile.subscriptions.select_related("plan")
+            .prefetch_related("payments")
+            .order_by("-starts_at", "-id")
+        )
+        return Response(SellerSubscriptionRowSerializer(history, many=True).data)
