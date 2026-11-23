@@ -12,7 +12,9 @@ _AccessSerializer = inline_serializer(
     fields={
         "level": serializers.IntegerField(allow_null=True),
         "visibility_threshold_xof": serializers.IntegerField(allow_null=True),
-        "subscription_state": serializers.ChoiceField(["none", "active", "grace", "expired"]),
+        "subscription_state": serializers.ChoiceField(
+            ["none", "trial", "active", "grace", "expired"]
+        ),
         "ends_at": serializers.DateTimeField(allow_null=True),
         "grace_until": serializers.DateTimeField(allow_null=True),
         "can_order": serializers.BooleanField(),

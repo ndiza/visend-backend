@@ -232,3 +232,27 @@ def test_dec110_the_confirmation_date_is_recorded(client, watch, dakar):
     order = Order.objects.get(public_id=body["id"])
     assert order.client_confirmed_at is not None
     assert body["client_confirmed_at"] is not None
+
+
+def test_dec119_a_trial_seller_places_one_order_then_must_subscribe(
+    make_seller, seller_client, watch, dakar, admin_user
+):
+    """Essai gratuit : une vente (commission versée comme d'habitude), puis abonnement requis."""
+    from django.utils import timezone
+
+    seller = make_seller()
+    seller.status = SellerProfile.Status.APPROVED
+    seller.reviewed_by, seller.reviewed_at = admin_user, timezone.now()
+    seller.save()
+    client = seller_client(seller)
+    watch.commission_xof = 4_000  # niveau 1 : commission ≤ 9 900
+    watch.save()
+
+    first = client.post(URL, _payload(dakar, (watch, 1)), format="json")
+    second = client.post(URL, _payload(dakar, (watch, 1)), format="json")
+
+    assert first.status_code == 201
+    assert first.json()["totals"]["expected_commission_xof"] == 4_000
+    assert second.status_code == 403
+    assert second.json()["error"]["details"] == {"reason": "trial_used"}
+    assert Order.objects.filter(seller=seller).count() == 1

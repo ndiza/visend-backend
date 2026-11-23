@@ -202,3 +202,50 @@ class OrderStatusEvent(AppendOnlyModel):
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+"
     )
+
+
+class Dispute(PublicIdModel, TimeStampedModel):
+    """Litige ouvert par le vendeur sur une de ses commandes (DEC-122).
+
+    Aucun effet sur l'argent : l'admin répond et clôt (résolu ou refusé). Une seule demande
+    ouverte à la fois par commande.
+    """
+
+    class Reason(models.TextChoices):
+        NOT_DELIVERED = "not_delivered", "Colis non livré"
+        DAMAGED = "damaged", "Produit abîmé ou défectueux"
+        WRONG_ITEM = "wrong_item", "Mauvais produit livré"
+        COMMISSION = "commission", "Problème de commission"
+        OTHER = "other", "Autre"
+
+    class Status(models.TextChoices):
+        OPEN = "open", "En cours"
+        RESOLVED = "resolved", "Résolu"
+        REJECTED = "rejected", "Refusé"
+
+    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="disputes")
+    seller = models.ForeignKey(SellerProfile, on_delete=models.PROTECT, related_name="disputes")
+    reason = models.CharField(max_length=24, choices=Reason.choices)
+    message = models.TextField(max_length=1000)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.OPEN)
+    admin_response = models.TextField(max_length=1000, blank=True)
+    closed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=["open", "resolved", "rejected"]),
+                name="dispute_status_valid",
+            ),
+            models.UniqueConstraint(
+                fields=["order"], condition=Q(status="open"), name="dispute_one_open_per_order"
+            ),
+            models.CheckConstraint(
+                condition=Q(status="open") | Q(closed_at__isnull=False),
+                name="dispute_closed_has_date",
+            ),
+        ]

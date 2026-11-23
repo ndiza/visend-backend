@@ -9,6 +9,11 @@ from apps.orders.api.admin_home import (
     ReceivingAccountsView,
 )
 from apps.orders.api.admin_views import AdminOrderViewSet
+from apps.orders.api.disputes import (
+    AdminCloseDisputeView,
+    AdminDisputesView,
+    SellerDisputesView,
+)
 from apps.orders.api.seller_indicators import SellerIndicatorsView
 from apps.orders.api.seller_notifications import SellerNotificationsView
 from apps.orders.api.views import SellerOrderViewSet
@@ -24,6 +29,13 @@ urlpatterns = [
     path("admin/stats/timeline", AdminStatsTimelineView.as_view(), name="admin-stats-timeline"),
     path("admin/stats/top", AdminStatsTopView.as_view(), name="admin-stats-top"),
     path("seller/indicators", SellerIndicatorsView.as_view(), name="seller-indicators"),
+    path("seller/disputes", SellerDisputesView.as_view(), name="seller-disputes"),
+    path("admin/disputes", AdminDisputesView.as_view(), name="admin-disputes"),
+    path(
+        "admin/disputes/<uuid:public_id>/close",
+        AdminCloseDisputeView.as_view(),
+        name="admin-dispute-close",
+    ),
     path("seller/notifications", SellerNotificationsView.as_view(), name="seller-notifications"),
     path(
         "admin/settings/receiving-accounts",

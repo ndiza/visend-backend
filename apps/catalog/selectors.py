@@ -17,10 +17,13 @@ from apps.subscriptions.selectors import catalog_access_for
 
 
 def visible_products_for(seller: SellerProfile, now: datetime | None = None) -> QuerySet[Product]:
-    threshold = catalog_access_for(seller, now).visibility_threshold_xof
-    if threshold is None:
+    access = catalog_access_for(seller, now)
+    if access.visibility_threshold_xof is None:
         return Product.objects.none()
-    return Product.objects.filter(status=Product.Status.PUBLISHED, commission_xof__lte=threshold)
+    products = Product.objects.filter(status=Product.Status.PUBLISHED)
+    if access.unlimited:  # DEC-121 : niveau le plus haut, commission sans plafond
+        return products
+    return products.filter(commission_xof__lte=access.visibility_threshold_xof)
 
 
 def visible_media_for(

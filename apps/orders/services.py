@@ -210,6 +210,15 @@ def create_order(
 
     try:
         with transaction.atomic():
+            if access.subscription_state == "trial":
+                # DEC-119 : une seule vente d'essai, même si deux envois arrivent ensemble.
+                SellerProfile.objects.select_for_update().get(pk=seller.pk)
+                if seller.orders.exists():
+                    raise OrderError(
+                        "ordering_not_allowed",
+                        "Votre essai gratuit est terminé : choisissez un abonnement.",
+                        {"reason": "trial_used"},
+                    )
             # Verrou sur les lignes de stock, dans un ordre stable pour éviter les interblocages.
             products = {
                 p.public_id: p

@@ -2,8 +2,10 @@
 
 Règles appliquées :
 - DEC-21 : le seuil de visibilité est le prix du niveau payé.
-- DEC-70 : 3 jours de grâce après l'échéance, pendant lesquels le vendeur peut commander.
-- DEC-73 : après la grâce, catalogue du dernier niveau payé, sans commande possible.
+- DEC-120 (remplace la grâce de DEC-70) : l'abonnement est coupé le jour de l'échéance.
+- DEC-73 : après l'échéance, catalogue du dernier niveau payé, sans commande possible.
+- DEC-119 : essai gratuit au niveau 1 dès l'inscription, terminé dès la première commande.
+- DEC-121 : au niveau le plus haut, aucune limite de commission.
 - DEC-75 : pas de commande tant que l'admin n'a pas validé le compte.
 - DEC-80 : un vendeur suspendu ne voit plus le catalogue et ne peut plus commander.
 """
@@ -14,9 +16,12 @@ from datetime import datetime, timedelta
 from django.utils import timezone
 
 from apps.accounts.models import SellerProfile
-from apps.subscriptions.models import Subscription
+from apps.subscriptions.models import Subscription, SubscriptionPlan
 
-GRACE_PERIOD = timedelta(days=3)  # DEC-70
+# DEC-120 : plus de délai de grâce (DEC-70 remplacée). L'état « grace » n'apparaît donc plus.
+GRACE_PERIOD = timedelta(0)
+
+TRIAL_LEVEL = 1  # DEC-119
 
 # Abonnements qui ont été payés (une période a démarré).
 _PAID_STATUSES = [Subscription.Status.ACTIVE, Subscription.Status.EXPIRED]
@@ -28,17 +33,21 @@ class CatalogAccess:
 
     level: int | None
     visibility_threshold_xof: int | None
-    subscription_state: str  # "none" | "active" | "grace" | "expired"
+    subscription_state: str  # "none" | "trial" | "active" | "grace" | "expired"
     ends_at: datetime | None
     grace_until: datetime | None
     can_order: bool
-    reason: str  # "ok" | "no_subscription" | "subscription_expired" | "account_<statut>"
+    # "ok" | "no_subscription" | "trial_used" | "subscription_expired" | "account_<statut>"
+    reason: str
+    # DEC-121 : au niveau le plus haut, toutes les commissions (même au-delà de son prix).
+    unlimited: bool = False
 
 
 def last_paid_subscription(seller: SellerProfile, now: datetime) -> Subscription | None:
     """Dernière période payée et déjà commencée (le niveau visible en découle, DEC-73)."""
     return (
-        seller.subscriptions.filter(
+        seller.subscriptions.select_related("plan")
+        .filter(
             status__in=_PAID_STATUSES,
             starts_at__isnull=False,
             starts_at__lte=now,
@@ -46,6 +55,45 @@ def last_paid_subscription(seller: SellerProfile, now: datetime) -> Subscription
         )
         .order_by("-ends_at")
         .first()
+    )
+
+
+def top_level() -> int | None:
+    """Niveau le plus haut proposé (DEC-121 : pas de limite de commission à ce niveau)."""
+    plan = SubscriptionPlan.objects.filter(is_active=True).order_by("-level").first()
+    return plan.level if plan else None
+
+
+def _trial_access(seller: SellerProfile) -> CatalogAccess:
+    """DEC-119 : sans abonnement payé, essai au niveau 1 jusqu'à la première commande."""
+    if seller.subscriptions.filter(status__in=_PAID_STATUSES).exists():
+        return _no_access("no_subscription")
+    if seller.orders.exists():
+        return _no_access("trial_used")
+    plan = SubscriptionPlan.objects.filter(level=TRIAL_LEVEL, is_active=True).first()
+    if plan is None:
+        return _no_access("no_subscription")
+    approved = seller.status == SellerProfile.Status.APPROVED
+    return CatalogAccess(
+        level=plan.level,
+        visibility_threshold_xof=plan.price_xof,
+        subscription_state="trial",
+        ends_at=None,
+        grace_until=None,
+        can_order=approved,
+        reason="ok" if approved else f"account_{seller.status}",
+    )
+
+
+def _no_access(reason: str) -> CatalogAccess:
+    return CatalogAccess(
+        level=None,
+        visibility_threshold_xof=None,
+        subscription_state="none",
+        ends_at=None,
+        grace_until=None,
+        can_order=False,
+        reason=reason,
     )
 
 
@@ -74,15 +122,7 @@ def catalog_access_for(seller: SellerProfile, now: datetime | None = None) -> Ca
         )
 
     if subscription is None:
-        return CatalogAccess(
-            level=None,
-            visibility_threshold_xof=None,
-            subscription_state="none",
-            ends_at=None,
-            grace_until=None,
-            can_order=False,
-            reason="no_subscription",
-        )
+        return _trial_access(seller)
 
     grace_until = subscription.ends_at + GRACE_PERIOD
     state = _state(subscription, now)
@@ -96,21 +136,23 @@ def catalog_access_for(seller: SellerProfile, now: datetime | None = None) -> Ca
 
     return CatalogAccess(
         level=subscription.plan_id,
-        # Prix figé de l'abonnement payé : c'est « le prix de son niveau » (DEC-21).
-        visibility_threshold_xof=subscription.price_xof,
+        # DEC-21 : le seuil est le prix MENSUEL du niveau. Le prix payé de l'abonnement couvre
+        # parfois plusieurs mois (activation manuelle) : il ne doit jamais servir de seuil.
+        visibility_threshold_xof=subscription.plan.price_xof,
         subscription_state=state,
         ends_at=subscription.ends_at,
         grace_until=grace_until,
         can_order=can_order,
         reason=reason,
+        unlimited=subscription.plan_id == top_level(),
     )
 
 
-RENEWAL_REMINDER_DAYS = 3  # DEC-71
+RENEWAL_REMINDER_DAYS = 2  # DEC-120 (remplace les 3 jours de DEC-71)
 
 
 def renewal_reminder(access: CatalogAccess, now: datetime | None = None) -> str | None:
-    """DEC-71 : rappel 3 jours avant l'échéance (« soon ») et le jour même (« today »).
+    """DEC-120 : rappel 2 jours avant la coupure (« soon ») et le jour même (« today »).
 
     Compté en jours du calendrier local. Rien pendant la grâce ou après (autres bannières).
     """

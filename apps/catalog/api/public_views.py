@@ -57,9 +57,13 @@ class PublicHomeView(APIView):
         products = []
         for product in public_preview_products():
             # DEC-21 : niveau requis = plus petit niveau dont le prix couvre la commission.
-            level = next((p.level for p in plans if p.price_xof >= product.commission_xof), None)
+            # DEC-121 : au-delà du dernier prix, le niveau le plus haut suffit.
+            level = next(
+                (p.level for p in plans if p.price_xof >= product.commission_xof),
+                plans[-1].level if plans else None,
+            )
             if level is None:
-                continue  # visible par aucun niveau : ne pas le promettre
+                continue
             image = _first_image(product)
             products.append(
                 {

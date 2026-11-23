@@ -133,3 +133,31 @@ def test_the_30_day_rate_ignores_older_attempts(make_order, seller, seller_clien
     body = seller_client(seller).get("/api/v1/seller/indicators").json()
 
     assert (body["delivery_success_percent"], body["last_30_days_success_percent"]) == (50, 100)
+
+
+def test_seller_mix_and_open_disputes_for_the_dashboard(admin, make_seller, subscribe, make_order):
+    """Tableau de bord : répartition des vendeurs (essai, niveaux) et litiges ouverts."""
+    from django.utils import timezone
+
+    from apps.accounts.models import SellerProfile
+    from apps.orders.models import Dispute
+
+    def approved():
+        s = make_seller()
+        s.status = SellerProfile.Status.APPROVED
+        s.reviewed_at = timezone.now()
+        s.save()
+        return s
+
+    approved()  # essai gratuit
+    subscribe(approved(), 2)
+    subscribe(approved(), 2)
+    with_order = approved()
+    order = make_order(seller=with_order)  # essai utilisé, sans abonnement
+    Dispute.objects.create(order=order, seller=with_order, reason="other", message="?")
+
+    mix = admin.get("/api/v1/admin/indicators").json()["seller_mix"]
+    dashboard = admin.get("/api/v1/admin/dashboard").json()
+
+    assert {row["key"]: row["count"] for row in mix} == {"trial": 1, "level_2": 2, "none": 1}
+    assert dashboard["disputes_open"] == 1

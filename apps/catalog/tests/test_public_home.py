@@ -32,7 +32,7 @@ def test_shows_plans_and_only_ticked_published_products_with_their_level(anonymo
     _product("Drone", 15_000)
     _product("Caché", 5_000, preview=False)
     _product("Brouillon", 5_000, status="draft")
-    _product("Trop cher", 99_000)  # aucun niveau ne le voit : jamais promis
+    _product("Grosse commission", 99_000)  # DEC-121 : visible au niveau 4
 
     body = anonymous.get(URL).json()
 
@@ -40,6 +40,7 @@ def test_shows_plans_and_only_ticked_published_products_with_their_level(anonymo
     assert [(p["name"], p["commission_xof"], p["required_level"]) for p in body["products"]] == [
         ("Montre", 7_500, 1),
         ("Drone", 15_000, 3),
+        ("Grosse commission", 99_000, 4),
     ]
 
 

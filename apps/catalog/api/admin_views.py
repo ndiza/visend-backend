@@ -112,7 +112,11 @@ class AdminProductSerializer(serializers.ModelSerializer):
             .order_by("level")
             .first()
         )
-        return plan.level if plan else None
+        if plan:
+            return plan.level
+        # DEC-121 : commission au-delà du dernier prix, visible au niveau le plus haut.
+        top = SubscriptionPlan.objects.filter(is_active=True).order_by("-level").first()
+        return top.level if top else None
 
 
 class StockInputSerializer(serializers.Serializer):

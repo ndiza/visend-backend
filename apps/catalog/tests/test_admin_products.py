@@ -109,7 +109,7 @@ def test_visible_from_level_follows_the_catalogue_rule(admin, created):
     body = admin.patch(f"{URL}/{created['id']}", {"commission_xof": 15_000}, format="json").json()
     assert body["visible_from_level"] == 3  # 15 000 > 14 900, ≤ 19 900
     body = admin.patch(f"{URL}/{created['id']}", {"commission_xof": 30_000}, format="json").json()
-    assert body["visible_from_level"] is None
+    assert body["visible_from_level"] == 4  # DEC-121 : au-delà de 24 900, niveau 4
 
 
 def test_media_upload_follows_formats_and_removal_is_logged(admin, created, settings, tmp_path):

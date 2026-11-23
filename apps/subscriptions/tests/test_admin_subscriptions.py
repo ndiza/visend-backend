@@ -81,18 +81,15 @@ def test_extending_continues_right_after_the_current_period(admin, approved_sell
     assert catalog_access_for(approved_seller).level == 1
 
 
-def test_extending_during_the_grace_period_continues_from_the_end(
-    admin, approved_seller, subscribe
-):
+def test_dec120_after_the_cut_there_is_nothing_to_extend(admin, approved_seller, subscribe):
     now = timezone.now()
-    current = subscribe(
+    subscribe(
         approved_seller, 2, starts_at=now - timedelta(days=31), ends_at=now - timedelta(days=1)
     )
 
-    _activate(admin, approved_seller, start="after_current")
+    response = _activate(admin, approved_seller, start="after_current")
 
-    new = Subscription.objects.filter(seller=approved_seller).order_by("-ends_at").first()
-    assert new.starts_at == current.ends_at  # choix de l'admin : continuer sans trou
+    assert response.json()["error"]["code"] == "no_current_period"
 
 
 def test_nothing_to_extend_without_a_current_period(admin, approved_seller):

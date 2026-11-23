@@ -13,7 +13,7 @@ from apps.audit.models import AuditEvent
 from apps.commissions.models import Payout
 from apps.core.permissions import IsSeller
 from apps.orders.api.serializers import label_for
-from apps.orders.models import Order
+from apps.orders.models import Dispute, Order
 
 LIMIT = 30
 
@@ -30,7 +30,7 @@ _Rows = inline_serializer(
     many=True,
     fields={
         "id": serializers.IntegerField(),
-        "kind": serializers.ChoiceField(["order", "payout", "subscription"]),
+        "kind": serializers.ChoiceField(["order", "payout", "subscription", "dispute"]),
         "title": serializers.CharField(),
         "link": serializers.CharField(),
         "amount_xof": serializers.IntegerField(allow_null=True),
@@ -42,12 +42,20 @@ _Rows = inline_serializer(
 def seller_notifications(seller) -> list[dict]:
     orders = {str(o.public_id): o for o in Order.objects.filter(seller=seller)}
     payouts = {str(pk) for pk in Payout.objects.filter(seller=seller).values_list("pk", flat=True)}
+    disputes = {
+        str(d.public_id): d for d in Dispute.objects.filter(seller=seller).select_related("order")
+    }
     events = (
         AuditEvent.objects.filter(
             object_type="orders.order", object_id__in=list(orders), action__in=ORDER_ACTIONS
         )
         | AuditEvent.objects.filter(
             object_type="commissions.payout", object_id__in=list(payouts), action__in=PAYOUT_ACTIONS
+        )
+        | AuditEvent.objects.filter(
+            object_type="orders.dispute",
+            object_id__in=[str(d) for d in disputes],
+            action="dispute.closed",
         )
         | AuditEvent.objects.filter(
             object_type="accounts.sellerprofile",
@@ -79,6 +87,14 @@ def seller_notifications(seller) -> list[dict]:
                 link="/app/commissions",
                 title="Versement envoyé" if succeeded else "Versement non abouti",
                 amount_xof=after.get("amount_xof") if succeeded else None,
+            )
+        elif event.object_type == "orders.dispute":
+            dispute = disputes[event.object_id]
+            verdict = "résolu" if after.get("status") == "resolved" else "refusé"
+            row.update(
+                kind="dispute",
+                link="/app/litiges",
+                title=f"Litige sur la commande {dispute.order.code} : {verdict}",
             )
         else:
             level = after.get("level")

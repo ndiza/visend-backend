@@ -4,6 +4,8 @@ from apps.audit.models import AuditEvent
 
 # Libellés montrés à l'admin. Une action inconnue garde son code (jamais masquée).
 ACTION_LABELS = {
+    "dispute.opened": "Litige ouvert par le vendeur",
+    "dispute.closed": "Litige clos",
     "order.transition": "Étape changée",
     "order.cancelled_by_admin": "Commande annulée par Access Digital Groupe",
     "order.delivery_recorded": "Livraison saisie",

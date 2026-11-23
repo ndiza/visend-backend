@@ -13,8 +13,9 @@ from apps.catalog.models import Product, ProductMedia
 LEVEL_PRICES = {1: 9_900, 2: 14_900, 3: 19_900, 4: 24_900}
 BOUNDARY_COMMISSIONS = [9_900, 9_901, 14_900, 14_901, 19_900, 19_901, 24_900, 24_901]
 
+# DEC-121 : au niveau 4 (le plus haut), toutes les commissions sont visibles.
 TRUTH_TABLE = [
-    (commission, level, commission <= LEVEL_PRICES[level])
+    (commission, level, level == 4 or commission <= LEVEL_PRICES[level])
     for commission in BOUNDARY_COMMISSIONS
     for level in LEVEL_PRICES
 ]
@@ -92,13 +93,20 @@ def test_br_cat_04_media(
 
 
 def test_br_cat_04_without_paid_subscription_nothing_is_visible(
-    boundary_products, seller, seller_client
+    boundary_products, seller, make_order, seller_client
 ):
+    make_order()  # essai gratuit déjà utilisé (DEC-119)
     client = seller_client(seller)
 
     assert client.get("/api/v1/seller/products").json()["count"] == 0
     product = boundary_products[9_900]
     assert client.get(f"/api/v1/seller/products/{product.public_id}").status_code == 404
+
+
+def test_dec119_the_trial_shows_the_level_1_catalogue(boundary_products, seller, seller_client):
+    response = seller_client(seller).get("/api/v1/seller/products?page_size=100")
+
+    assert _listed_ids(response) == {str(boundary_products[9_900].public_id)}
 
 
 def test_a_pending_unpaid_upgrade_does_not_widen_visibility(

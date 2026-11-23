@@ -22,11 +22,11 @@ from apps.logistics.selectors import refusal_stats_for
 from apps.orders.api.admin_views import CASH_REMITTANCE_DELAY
 from apps.orders.api.serializers import label_for
 from apps.orders.finance import month_finance
-from apps.orders.models import Order, OrderStatusEvent
+from apps.orders.models import Dispute, Order, OrderStatusEvent
 from apps.orders.stats import admin_timeline, admin_top
 from apps.subscriptions.models import Subscription
 from apps.subscriptions.selectors import _PAID_STATUSES as PAID_STATUSES
-from apps.subscriptions.selectors import last_paid_subscription
+from apps.subscriptions.selectors import catalog_access_for, last_paid_subscription
 
 S = Order.Status
 
@@ -47,6 +47,7 @@ _Counts = inline_serializer(
             "commissions_due",
             "commissions_due_xof",
             "awaiting_seller_overdue",
+            "disputes_open",
         )
     },
 )
@@ -103,6 +104,12 @@ class _Month(serializers.Serializer):
     missing_purchase_price = serializers.ListField(child=serializers.CharField())
 
 
+class _Mix(serializers.Serializer):
+    key = serializers.CharField()
+    label = serializers.CharField()
+    count = serializers.IntegerField()
+
+
 class AdminIndicatorsSerializer(serializers.Serializer):
     """DEC-103 à DEC-107."""
 
@@ -113,6 +120,27 @@ class AdminIndicatorsSerializer(serializers.Serializer):
     month = _Month()
     refusal_rates = _Refusal(many=True)
     subscriptions_expiring = _Expiring(many=True)
+    seller_mix = _Mix(many=True)
+
+
+def seller_mix() -> list[dict]:
+    """Répartition des vendeurs actifs ou suspendus : essai, niveau en cours, expiré, aucun."""
+    counts: dict[str, int] = {}
+    for seller in SellerProfile.objects.filter(
+        status__in=[SellerProfile.Status.APPROVED, SellerProfile.Status.SUSPENDED]
+    ):
+        access = catalog_access_for(seller)
+        state = access.subscription_state
+        key = f"level_{access.level}" if state in ("active", "grace") else state
+        counts[key] = counts.get(key, 0) + 1
+    order = ["trial", "level_1", "level_2", "level_3", "level_4", "expired", "none"]
+    labels = {
+        "trial": "Essai gratuit",
+        "expired": "Expiré",
+        "none": "Sans abonnement",
+        **{f"level_{n}": f"Niveau {n}" for n in range(1, 5)},
+    }
+    return [{"key": k, "label": labels[k], "count": counts[k]} for k in order if counts.get(k)]
 
 
 def admin_indicators() -> dict:
@@ -199,6 +227,7 @@ def admin_indicators() -> dict:
         "month": vars(month_finance(now)),
         "refusal_rates": refusals,
         "subscriptions_expiring": expiring,
+        "seller_mix": seller_mix(),
     }
 
 
@@ -248,6 +277,7 @@ class AdminDashboardView(APIView):
                     c.net_xof for c in Commission.objects.filter(status=Commission.Status.DUE)
                 ),
                 "awaiting_seller_overdue": len(admin_indicators()["awaiting_seller"]),
+                "disputes_open": Dispute.objects.filter(status=Dispute.Status.OPEN).count(),
             }
         )
 

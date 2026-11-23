@@ -272,6 +272,65 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdminWorkQueues'
           description: ''
+  /api/v1/admin/disputes:
+    get:
+      operationId: v1_admin_disputes_list
+      description: File des litiges (les ouverts d'abord, les plus anciens en premier).
+      parameters:
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - open
+          - rejected
+          - resolved
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminDispute'
+          description: ''
+  /api/v1/admin/disputes/{public_id}/close:
+    post:
+      operationId: v1_admin_disputes_close_create
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloseDispute'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CloseDispute'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CloseDispute'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminDispute'
+          description: ''
   /api/v1/admin/indicators:
     get:
       operationId: v1_admin_indicators_retrieve
@@ -2035,6 +2094,7 @@ paths:
           - expired
           - grace
           - none
+          - trial
         description: Filtre
       tags:
       - v1
@@ -2429,6 +2489,49 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/DeliveryCity'
+          description: ''
+  /api/v1/seller/disputes:
+    get:
+      operationId: v1_seller_disputes_list
+      description: 'Litiges du vendeur connecté (isolation : jamais ceux d''un autre).'
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Dispute'
+          description: ''
+    post:
+      operationId: v1_seller_disputes_create
+      description: 'Litiges du vendeur connecté (isolation : jamais ceux d''un autre).'
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenDispute'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OpenDispute'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OpenDispute'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispute'
           description: ''
   /api/v1/seller/indicators:
     get:
@@ -3017,6 +3120,62 @@ components:
       - id
       - name
       - updated_at
+    AdminDispute:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        order_id:
+          type: string
+          format: uuid
+          readOnly: true
+        order_code:
+          type: string
+          readOnly: true
+        reason:
+          $ref: '#/components/schemas/Reason2c1Enum'
+        reason_label:
+          type: string
+          readOnly: true
+        message:
+          type: string
+          maxLength: 1000
+        status:
+          $ref: '#/components/schemas/Status2ecEnum'
+        status_label:
+          type: string
+          readOnly: true
+        admin_response:
+          type: string
+          maxLength: 1000
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        closed_at:
+          type: string
+          format: date-time
+          nullable: true
+        seller_id:
+          type: string
+          format: uuid
+          readOnly: true
+        seller_name:
+          type: string
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - message
+      - order_code
+      - order_id
+      - reason
+      - reason_label
+      - seller_id
+      - seller_name
+      - status_label
     AdminIndicators:
       type: object
       description: DEC-103 à DEC-107.
@@ -3045,12 +3204,17 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/_Expiring'
+        seller_mix:
+          type: array
+          items:
+            $ref: '#/components/schemas/_Mix'
       required:
       - awaiting_seller
       - low_stock
       - low_stock_threshold
       - month
       - refusal_rates
+      - seller_mix
       - subscriptions_expiring
       - today_by_status
     AdminMedia:
@@ -3526,12 +3690,15 @@ components:
           type: integer
         awaiting_seller_overdue:
           type: integer
+        disputes_open:
+          type: integer
       required:
       - awaiting_seller_overdue
       - cash_overdue
       - cash_to_confirm
       - commissions_due
       - commissions_due_xof
+      - disputes_open
       - orders_shipping
       - orders_to_confirm
       - orders_to_prepare
@@ -3594,6 +3761,17 @@ components:
       description: |-
         * `send_rest` - send_rest
         * `cancel` - cancel
+    CloseDispute:
+      type: object
+      properties:
+        status:
+          type: string
+        response:
+          type: string
+          maxLength: 1000
+      required:
+      - response
+      - status
     Commission:
       type: object
       properties:
@@ -3796,6 +3974,53 @@ components:
       - products_xof
       - to_collect_xof
       - transport_xof
+    Dispute:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        order_id:
+          type: string
+          format: uuid
+          readOnly: true
+        order_code:
+          type: string
+          readOnly: true
+        reason:
+          $ref: '#/components/schemas/Reason2c1Enum'
+        reason_label:
+          type: string
+          readOnly: true
+        message:
+          type: string
+          maxLength: 1000
+        status:
+          $ref: '#/components/schemas/Status2ecEnum'
+        status_label:
+          type: string
+          readOnly: true
+        admin_response:
+          type: string
+          maxLength: 1000
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        closed_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - created_at
+      - id
+      - message
+      - order_code
+      - order_id
+      - reason
+      - reason_label
+      - status_label
     GlobalJournalEntry:
       type: object
       description: Une ligne de l'historique (DEC-97).
@@ -3988,6 +4213,21 @@ components:
     NullEnum:
       enum:
       - null
+    OpenDispute:
+      type: object
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        reason:
+          type: string
+        message:
+          type: string
+          maxLength: 1000
+      required:
+      - message
+      - order_id
+      - reason
     OrderCreate:
       type: object
       properties:
@@ -4676,20 +4916,20 @@ components:
           maxLength: 500
       required:
       - reason
-    ReasonEnum:
+    Reason2c1Enum:
       enum:
-      - entry
-      - correction
-      - reservation
-      - release
-      - return
+      - not_delivered
+      - damaged
+      - wrong_item
+      - commission
+      - other
       type: string
       description: |-
-        * `entry` - Entrée en stock
-        * `correction` - Correction
-        * `reservation` - Réservation (commande créée)
-        * `release` - Libération (annulation)
-        * `return` - Retour au dépôt
+        * `not_delivered` - Colis non livré
+        * `damaged` - Produit abîmé ou défectueux
+        * `wrong_item` - Mauvais produit livré
+        * `commission` - Problème de commission
+        * `other` - Autre
     ReceivingAccounts:
       type: object
       properties:
@@ -4853,11 +5093,13 @@ components:
       - order
       - payout
       - subscription
+      - dispute
       type: string
       description: |-
         * `order` - order
         * `payout` - payout
         * `subscription` - subscription
+        * `dispute` - dispute
     SellerOrder:
       type: object
       properties:
@@ -5167,6 +5409,30 @@ components:
       description: |-
         * `now` - now
         * `after_current` - after_current
+    StateEnum:
+      enum:
+      - none
+      - trial
+      - active
+      - grace
+      - expired
+      type: string
+      description: |-
+        * `none` - none
+        * `trial` - trial
+        * `active` - active
+        * `grace` - grace
+        * `expired` - expired
+    Status2ecEnum:
+      enum:
+      - open
+      - resolved
+      - rejected
+      type: string
+      description: |-
+        * `open` - En cours
+        * `resolved` - Résolu
+        * `rejected` - Refusé
     StockInput:
       type: object
       properties:
@@ -5199,7 +5465,7 @@ components:
           maximum: 2147483647
           minimum: -2147483648
         reason:
-          $ref: '#/components/schemas/ReasonEnum'
+          $ref: '#/components/schemas/StockMovementReasonEnum'
         reason_label:
           type: string
         note:
@@ -5222,6 +5488,20 @@ components:
       - delta
       - reason
       - reason_label
+    StockMovementReasonEnum:
+      enum:
+      - entry
+      - correction
+      - reservation
+      - release
+      - return
+      type: string
+      description: |-
+        * `entry` - Entrée en stock
+        * `correction` - Correction
+        * `reservation` - Réservation (commande créée)
+        * `release` - Libération (annulation)
+        * `return` - Retour au dépôt
     SubscriptionListRow:
       type: object
       properties:
@@ -5238,7 +5518,7 @@ components:
           type: integer
           nullable: true
         state:
-          $ref: '#/components/schemas/SubscriptionStateEnum'
+          $ref: '#/components/schemas/StateEnum'
         ends_at:
           type: string
           format: date-time
@@ -5270,12 +5550,14 @@ components:
     SubscriptionStateEnum:
       enum:
       - none
+      - trial
       - active
       - grace
       - expired
       type: string
       description: |-
         * `none` - none
+        * `trial` - trial
         * `active` - active
         * `grace` - grace
         * `expired` - expired
@@ -5376,6 +5658,19 @@ components:
       - paid_at
       - provider
       - reference
+    _Mix:
+      type: object
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        count:
+          type: integer
+      required:
+      - count
+      - key
+      - label
     _Month:
       type: object
       description: 'DEC-105 : trois montants séparés, sans total. DEC-106 : marge

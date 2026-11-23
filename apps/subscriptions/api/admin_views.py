@@ -100,7 +100,7 @@ class AdminSellerSubscriptionsView(APIView):
 
 # --- Liste de tous les abonnements (SC-39)
 
-STATES = ("none", "active", "grace", "expired")  # même ordre que /seller/access
+STATES = ("none", "trial", "active", "grace", "expired")  # même ordre que /seller/access
 
 
 class _LastPayment(serializers.Serializer):
