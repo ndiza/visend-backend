@@ -559,6 +559,76 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdminOrder'
           description: ''
+  /api/v1/admin/orders/{public_id}/customer-return:
+    post:
+      operationId: v1_admin_orders_customer_return_create
+      description: 'DEC-126 : produits rendus par le client après paiement, revenus
+        au dépôt.'
+      parameters:
+      - in: query
+        name: carrier
+        schema:
+          type: string
+        description: Nom du livreur ou du transporteur
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: refused_return_pending
+        schema:
+          type: string
+          enum:
+          - 'true'
+        description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Client (nom, bout de téléphone) ou vendeur
+      - in: query
+        name: seller
+        schema:
+          type: string
+        description: Identifiant public du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      - in: query
+        name: zone
+        schema:
+          type: string
+          enum:
+          - dakar
+          - outside
+        description: Dakar ou hors Dakar
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerReturn'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CustomerReturn'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CustomerReturn'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrder'
+          description: ''
   /api/v1/admin/orders/{public_id}/delivery:
     post:
       operationId: v1_admin_orders_delivery_create
@@ -3049,6 +3119,46 @@ paths:
                 items:
                   $ref: '#/components/schemas/SellerSubscriptionRow'
           description: ''
+  /api/v1/seller/subscriptions/checkout:
+    post:
+      operationId: v1_seller_subscriptions_checkout_create
+      description: 'DEC-124 : démarre le paiement en ligne d''un mois d''abonnement
+        ; renvoie le lien Bictorys.'
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Checkout'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Checkout'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Checkout'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Checkout'
+          description: ''
+  /api/v1/webhooks/bictorys:
+    post:
+      operationId: v1_webhooks_bictorys_create
+      description: Avis de paiement Bictorys. Toujours 200 une fois authentifié (Bictorys
+        réessaie sinon).
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
 components:
   schemas:
     Activate:
@@ -3753,6 +3863,14 @@ components:
       required:
       - id
       - name
+    Checkout:
+      type: object
+      properties:
+        level:
+          type: integer
+          minimum: 1
+      required:
+      - level
     ChoiceEnum:
       enum:
       - send_rest
@@ -3919,6 +4037,15 @@ components:
       - landmark
       - name
       - phone
+    CustomerReturn:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/_ReturnedItem'
+      required:
+      - items
     Delivery:
       type: object
       properties:
@@ -4267,6 +4394,10 @@ components:
           minimum: 0
           nullable: true
         quantity_missing:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+        quantity_returned:
           type: integer
           maximum: 2147483647
           minimum: 0
@@ -5000,12 +5131,16 @@ components:
           type: boolean
           description: 'Un niveau supérieur existe : encart « Passez au niveau supérieur
             » (DEC-83)'
+        online_payment:
+          type: boolean
+          description: 'DEC-124 : paiement en ligne Bictorys disponible (sinon, WhatsApp)'
       required:
       - can_order
       - can_upgrade
       - ends_at
       - grace_until
       - level
+      - online_payment
       - reason
       - renewal_reminder
       - subscription_state
@@ -5752,6 +5887,18 @@ components:
       - orders_refused
       - refusal_rate_percent
       - seller_id
+    _ReturnedItem:
+      type: object
+      properties:
+        product_id:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          minimum: 1
+      required:
+      - product_id
+      - quantity
     _Row:
       type: object
       properties:

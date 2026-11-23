@@ -152,12 +152,19 @@ class OrderItem(models.Model):
     # produit n'en avait pas : la marge de cette ligne est alors inconnue (jamais devinée).
     unit_purchase_price_xof = models.PositiveBigIntegerField(null=True, blank=True)
     quantity_kept = models.PositiveIntegerField(null=True, blank=True)
+    # DEC-126 : exemplaires gardés puis rendus par le client après paiement (revenus au dépôt).
+    quantity_returned = models.PositiveIntegerField(default=0)
     # DEC-99 : exemplaires introuvables avant l'expédition. Ils ne sont ni livrés, ni
     # facturés, ni remis en stock (ils n'existent pas).
     quantity_missing = models.PositiveIntegerField(default=0)
 
     class Meta:
         constraints = [
+            # DEC-126 : on ne rend pas plus que ce que le client a gardé.
+            models.CheckConstraint(
+                condition=Q(quantity_returned=0) | Q(quantity_returned__lte=F("quantity_kept")),
+                name="item_returned_not_above_kept",
+            ),
             models.CheckConstraint(
                 condition=Q(quantity__gt=0), name="order_item_quantity_positive"
             ),

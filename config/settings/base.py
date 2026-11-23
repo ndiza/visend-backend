@@ -161,6 +161,13 @@ API_DOCS_ENABLED = os.environ.get("API_DOCS_ENABLED", "false").lower() == "true"
 # réservé au développement local et aux tests. « disabled » refuse tout envoi.
 SMS_BACKEND = os.environ.get("SMS_BACKEND", "console")
 
+# DEC-124 : paiement en ligne des abonnements par Bictorys. Sans clé, le paiement en ligne est
+# désactivé et l'interface propose WhatsApp. Bac à sable par défaut ; production :
+# BICTORYS_BASE_URL=https://api.bictorys.com avec les clés de production.
+BICTORYS_API_KEY = os.environ.get("BICTORYS_API_KEY", "")
+BICTORYS_WEBHOOK_SECRET = os.environ.get("BICTORYS_WEBHOOK_SECRET", "")
+BICTORYS_BASE_URL = os.environ.get("BICTORYS_BASE_URL", "https://api.test.bictorys.com")
+
 # DEC-116 : e-mails (confirmation d'adresse, mot de passe oublié). En développement, ils
 # s'affichent dans les journaux du serveur ; le prestataire de production reste à choisir.
 EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")

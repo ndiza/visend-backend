@@ -122,6 +122,8 @@ class SellerCharge(TimeStampedModel):
 
     class Reason(models.TextChoices):
         REFUSAL_TRANSPORT = "refusal_transport", "Transport aller-retour d'un refus total"
+        # DEC-126 : commission déjà validée ou versée sur des produits rendus après paiement.
+        CUSTOMER_RETURN = "customer_return", "Commission de produits rendus après paiement"
 
     seller = models.ForeignKey(SellerProfile, on_delete=models.PROTECT, related_name="charges")
     order = models.ForeignKey("orders.Order", on_delete=models.PROTECT, related_name="charges")

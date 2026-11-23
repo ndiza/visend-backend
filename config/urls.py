@@ -17,7 +17,12 @@ from apps.subscriptions.api.admin_views import (
     AdminSellerSubscriptionsView,
     AdminSubscriptionListView,
 )
-from apps.subscriptions.api.views import SellerAccessView, SellerSubscriptionHistoryView
+from apps.subscriptions.api.views import (
+    BictorysWebhookView,
+    SellerAccessView,
+    SellerCheckoutView,
+    SellerSubscriptionHistoryView,
+)
 
 city_router = SimpleRouter(trailing_slash=False, use_regex_path=False)
 city_router.register("admin/cities", AdminCityViewSet, basename="admin-city")
@@ -30,6 +35,12 @@ api_v1: list = [
         SellerSubscriptionHistoryView.as_view(),
         name="seller-subscriptions",
     ),
+    path(
+        "seller/subscriptions/checkout",
+        SellerCheckoutView.as_view(),
+        name="seller-subscription-checkout",
+    ),
+    path("webhooks/bictorys", BictorysWebhookView.as_view(), name="bictorys-webhook"),
     path("admin/plans", AdminPlansView.as_view(), name="admin-plans"),
     path("admin/subscriptions", AdminSubscriptionListView.as_view(), name="admin-subscriptions"),
     path("admin/journal", AdminJournalView.as_view(), name="admin-journal"),

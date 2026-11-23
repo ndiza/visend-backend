@@ -100,6 +100,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
             "quantity",
             "quantity_kept",
             "quantity_missing",
+            "quantity_returned",
             "unit_price_xof",
             "unit_commission_xof",
         ]

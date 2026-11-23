@@ -1,9 +1,12 @@
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.core.exceptions import error_response
 from apps.core.permissions import IsSeller
+from apps.integrations import bictorys
 from apps.subscriptions.models import Subscription, SubscriptionPlan
 from apps.subscriptions.selectors import catalog_access_for, renewal_reminder
 
@@ -26,6 +29,9 @@ _AccessSerializer = inline_serializer(
         ),
         "can_upgrade": serializers.BooleanField(
             help_text="Un niveau supérieur existe : encart « Passez au niveau supérieur » (DEC-83)"
+        ),
+        "online_payment": serializers.BooleanField(
+            help_text="DEC-124 : paiement en ligne Bictorys disponible (sinon, WhatsApp)"
         ),
     },
 )
@@ -54,6 +60,7 @@ class SellerAccessView(APIView):
                 and SubscriptionPlan.objects.filter(
                     is_active=True, level__gt=access.level
                 ).exists(),
+                "online_payment": bictorys.is_configured(),
             }
         )
 
@@ -69,8 +76,14 @@ class SellerSubscriptionRowSerializer(serializers.ModelSerializer):
         fields = ["level", "price_xof", "starts_at", "ends_at", "status", "payments"]
 
     def get_payments(self, sub) -> list[dict]:
+        # DEC-125 : chaque paiement réussi a un reçu, numéroté dans l'ordre des paiements.
         return [
-            {"amount_xof": p.amount_xof, "provider": p.provider, "paid_at": p.paid_at}
+            {
+                "receipt_number": f"AD-{p.paid_at:%Y}-{p.pk:06d}" if p.paid_at else None,
+                "amount_xof": p.amount_xof,
+                "provider": p.provider,
+                "paid_at": p.paid_at,
+            }
             for p in sub.payments.filter(status="succeeded").order_by("created_at")
         ]
 
@@ -91,3 +104,54 @@ class SellerSubscriptionHistoryView(APIView):
             .order_by("-starts_at", "-id")
         )
         return Response(SellerSubscriptionRowSerializer(history, many=True).data)
+
+
+class CheckoutSerializer(serializers.Serializer):
+    level = serializers.IntegerField(min_value=1)
+
+
+class SellerCheckoutView(APIView):
+    """DEC-124 : démarre le paiement en ligne d'un mois d'abonnement ; renvoie le lien Bictorys."""
+
+    permission_classes = [IsSeller]
+
+    @extend_schema(
+        request=CheckoutSerializer,
+        responses=inline_serializer("Checkout", {"checkout_url": serializers.URLField()}),
+    )
+    def post(self, request):
+        from apps.subscriptions.online import start_checkout
+        from apps.subscriptions.services import SubscriptionError
+
+        payload = CheckoutSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            link = start_checkout(request.user.seller_profile, payload.validated_data["level"])
+        except SubscriptionError as exc:
+            code = 503 if exc.code == "online_payment_unavailable" else 400
+            return error_response(request, code, exc.code, exc.message, exc.details)
+        return Response({"checkout_url": link}, status=201)
+
+
+class BictorysWebhookView(APIView):
+    """Avis de paiement Bictorys. Toujours 200 une fois authentifié (Bictorys réessaie sinon)."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+
+    @extend_schema(request=None, responses=None)
+    def post(self, request):
+        import json
+
+        from apps.subscriptions.online import handle_webhook
+
+        raw = request.body
+        if not bictorys.webhook_is_authentic(request.headers, raw):
+            return Response(status=401)
+        try:
+            payload = json.loads(raw or b"{}")
+        except ValueError:
+            return Response(status=200)
+        if isinstance(payload, dict):
+            handle_webhook(payload)
+        return Response(status=200)

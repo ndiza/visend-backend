@@ -220,3 +220,71 @@ def confirm_mobile_payment(
         order = transition(order, S.PAID, actor=admin)
         create_commission(order, settled_at=now)
     return order
+
+
+def record_customer_return(order: Order, *, admin, returned: dict) -> Order:
+    """DEC-126 : produits gardés puis rendus par le client, revenus au dépôt.
+
+    - Stock : les exemplaires rendus reviennent en stock.
+    - Commission pas encore validée : la part rendue est retenue sur cette commande (annulée).
+    - Commission déjà validée ou versée : la part rendue devient une retenue sur les
+      prochaines commissions (même mécanisme que DEC-85).
+    Le remboursement du client se fait hors plateforme ; l'admin voit le montant des produits.
+    """
+    from apps.commissions.models import Commission
+
+    with transaction.atomic():
+        order = Order.objects.select_for_update().get(pk=order.pk)
+        commission = Commission.objects.select_for_update().filter(order=order).first()
+        if commission is None:
+            raise OrderError(
+                "not_paid_yet", "Le retour après paiement se saisit une fois la commande payée."
+            )
+        items = {str(i.product.public_id): i for i in order.items.select_related("product")}
+        to_return = {pid: int(q) for pid, q in returned.items() if int(q) > 0}
+        if not to_return:
+            raise OrderError("nothing_returned", "Indiquez au moins un produit rendu.")
+        value_xof = 0
+        for pid, quantity in to_return.items():
+            item = items.get(str(pid))
+            if item is None:
+                raise OrderError("unknown_product", "Produit absent de cette commande.")
+            if item.quantity_returned + quantity > (item.quantity_kept or 0):
+                raise OrderError(
+                    "too_many_returned",
+                    "On ne peut pas rendre plus que ce que le client a gardé.",
+                    {"product": str(pid), "kept": item.quantity_kept or 0},
+                )
+            item.quantity_returned += quantity
+            item.save(update_fields=["quantity_returned"])
+            value_xof += item.unit_commission_xof * quantity
+            Product.objects.filter(pk=item.product_id).update(
+                stock_available=F("stock_available") + quantity
+            )
+            StockMovement.objects.create(
+                product_id=item.product_id,
+                delta=quantity,
+                reason=StockMovement.Reason.RETURN,
+                order=order,
+                author=admin,
+                note="Produits rendus par le client après paiement",
+            )
+
+        remaining = value_xof
+        if commission.status == Commission.Status.DUE:
+            take = min(remaining, commission.net_xof)
+            commission.deducted_xof += take
+            if commission.deducted_xof == commission.amount_xof:
+                commission.status = Commission.Status.PAID  # plus rien à verser
+            commission.save(update_fields=["deducted_xof", "status", "updated_at"])
+            remaining -= take
+        if remaining:
+            charge, created = SellerCharge.objects.get_or_create(
+                order=order,
+                reason=SellerCharge.Reason.CUSTOMER_RETURN,
+                defaults={"seller": order.seller, "amount_xof": remaining},
+            )
+            if not created:
+                charge.amount_xof += remaining
+                charge.save(update_fields=["amount_xof", "updated_at"])
+    return order

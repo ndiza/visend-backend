@@ -25,6 +25,7 @@ from apps.logistics.services import (
     confirm_mobile_payment,
     confirm_refused_return,
     delivery_quote,
+    record_customer_return,
     record_delivery,
 )
 from apps.orders.api.serializers import SellerOrderDetailSerializer, label_for
@@ -170,6 +171,15 @@ class TransitionSerializer(serializers.Serializer):
     to_status = serializers.ChoiceField(sorted(ADMIN_STEPS))
     carrier_kind = serializers.ChoiceField(Order.CarrierKind.choices, required=False)
     carrier_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+
+
+class _ReturnedItem(serializers.Serializer):
+    product_id = serializers.UUIDField()
+    quantity = serializers.IntegerField(min_value=1)
+
+
+class CustomerReturnSerializer(serializers.Serializer):
+    items = _ReturnedItem(many=True, allow_empty=False)
 
 
 @extend_schema(
@@ -370,6 +380,19 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
     def refused_return(self, request, public_id=None):
         """DEC-91 : les produits refusés lors d'une livraison partielle sont revenus au dépôt."""
         return self._act(request, confirm_refused_return, "order.refused_returned")
+
+    @extend_schema(request=CustomerReturnSerializer, responses=AdminOrderSerializer)
+    @action(detail=True, methods=["post"], url_path="customer-return")
+    def customer_return(self, request, public_id=None):
+        """DEC-126 : produits rendus par le client après paiement, revenus au dépôt."""
+        payload = CustomerReturnSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        return self._act(
+            request,
+            record_customer_return,
+            "order.customer_returned",
+            returned={str(i["product_id"]): i["quantity"] for i in payload.validated_data["items"]},
+        )
 
     @extend_schema(request=MobilePaymentSerializer, responses=AdminOrderSerializer)
     @action(detail=True, methods=["post"], url_path="mobile-payment")

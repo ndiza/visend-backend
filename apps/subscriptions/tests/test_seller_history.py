@@ -37,9 +37,9 @@ def test_the_seller_sees_only_their_own_history(make_seller, subscribe, seller_c
 
     assert [row["level"] for row in body] == [2, 1]  # plus récent d'abord
     assert body[1]["status"] == "expired"
-    assert body[1]["payments"] == [
-        {"amount_xof": 9_900, "provider": "wave", "paid_at": body[1]["payments"][0]["paid_at"]}
-    ]
+    receipt = body[1]["payments"][0]
+    assert (receipt["amount_xof"], receipt["provider"]) == (9_900, "wave")
+    assert receipt["receipt_number"].startswith("AD-")  # DEC-125 : numéro de reçu
     # Isolation et aucune référence interne.
     assert all(row["level"] != 4 for row in body)
     assert "REF-INTERNE" not in str(body)

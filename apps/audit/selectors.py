@@ -12,6 +12,7 @@ ACTION_LABELS = {
     "order.cash_remitted": "Espèces reçues",
     "order.mobile_payment_confirmed": "Paiement confirmé",
     "order.refused_returned": "Produits refusés revenus au dépôt",
+    "order.customer_returned": "Produits rendus après paiement (retour client)",
     "seller.approved": "Vendeur validé",
     "seller.rejected": "Demande refusée",
     "seller.suspended": "Vendeur suspendu",
