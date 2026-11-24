@@ -23,7 +23,7 @@ from apps.catalog.selectors import visible_products_for
 from apps.inventory.models import StockMovement
 from apps.logistics.models import DeliveryCity
 from apps.orders.models import Order, OrderItem, OrderStatusEvent
-from apps.subscriptions.selectors import catalog_access_for
+from apps.subscriptions.selectors import catalog_access_for, trial_used
 
 S = Order.Status
 
@@ -213,7 +213,7 @@ def create_order(
             if access.subscription_state == "trial":
                 # DEC-119 : une seule vente d'essai, même si deux envois arrivent ensemble.
                 SellerProfile.objects.select_for_update().get(pk=seller.pk)
-                if seller.orders.exists():
+                if trial_used(seller):
                     raise OrderError(
                         "ordering_not_allowed",
                         "Votre essai gratuit est terminé : choisissez un abonnement.",

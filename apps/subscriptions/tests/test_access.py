@@ -35,6 +35,22 @@ def test_dec119_the_trial_ends_with_the_first_order(approved_seller, make_order)
     assert (access.can_order, access.reason) == (False, "trial_used")
 
 
+def test_dec129_a_cancelled_trial_order_gives_the_trial_back(approved_seller, make_order):
+    make_order(status="cancelled")
+
+    access = catalog_access_for(approved_seller)
+
+    assert access.subscription_state == "trial"
+    assert (access.can_order, access.reason) == (True, "ok")
+
+
+def test_dec129_a_refused_trial_order_still_uses_the_trial(approved_seller, make_order):
+    # Seule l'annulation rend l'essai : un colis refusé ou retourné l'a bien utilisé.
+    make_order(status="delivery_failed")
+
+    assert catalog_access_for(approved_seller).reason == "trial_used"
+
+
 def test_dec119_no_trial_after_a_paid_subscription(approved_seller, subscribe):
     _period(subscribe, approved_seller, 2, ended_days_ago=40, status="expired")
 

@@ -32,3 +32,11 @@ from django.core.exceptions import ImproperlyConfigured  # noqa: E402
 SMS_BACKEND = os.environ.get("SMS_BACKEND", "disabled")
 if SMS_BACKEND == "console":
     raise ImproperlyConfigured("SMS_BACKEND=console est interdit en production.")
+
+# E-mails (DEC-128) : le mode « console » écrirait les liens de connexion dans les journaux,
+# il est interdit ici. Sans prestataire (EMAIL_HOST vide), rien n'est envoyé et
+# `check --deploy` affiche l'avertissement visend.W001.
+if EMAIL_BACKEND.endswith("console.EmailBackend"):  # noqa: F405
+    if os.environ.get("EMAIL_BACKEND"):
+        raise ImproperlyConfigured("EMAIL_BACKEND console est interdit en production.")
+    EMAIL_BACKEND = "django.core.mail.backends.dummy.EmailBackend"

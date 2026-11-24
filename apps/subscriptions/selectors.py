@@ -53,7 +53,9 @@ def last_paid_subscription(seller: SellerProfile, now: datetime) -> Subscription
             starts_at__lte=now,
             ends_at__isnull=False,
         )
-        .order_by("-ends_at")
+        # Montée de niveau (DEC-130) : même échéance que la période remplacée, la plus
+        # récente l'emporte.
+        .order_by("-ends_at", "-starts_at")
         .first()
     )
 
@@ -64,11 +66,17 @@ def top_level() -> int | None:
     return plan.level if plan else None
 
 
+def trial_used(seller: SellerProfile) -> bool:
+    """DEC-119 : l'essai est utilisé dès la première commande. DEC-129 : une commande
+    annulée ne compte pas (le vendeur retrouve son essai)."""
+    return seller.orders.exclude(status="cancelled").exists()
+
+
 def _trial_access(seller: SellerProfile) -> CatalogAccess:
     """DEC-119 : sans abonnement payé, essai au niveau 1 jusqu'à la première commande."""
     if seller.subscriptions.filter(status__in=_PAID_STATUSES).exists():
         return _no_access("no_subscription")
-    if seller.orders.exists():
+    if trial_used(seller):
         return _no_access("trial_used")
     plan = SubscriptionPlan.objects.filter(level=TRIAL_LEVEL, is_active=True).first()
     if plan is None:

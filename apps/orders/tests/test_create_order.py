@@ -256,3 +256,27 @@ def test_dec119_a_trial_seller_places_one_order_then_must_subscribe(
     assert second.status_code == 403
     assert second.json()["error"]["details"] == {"reason": "trial_used"}
     assert Order.objects.filter(seller=seller).count() == 1
+
+
+def test_dec129_after_cancelling_the_trial_order_the_seller_can_order_again(
+    make_seller, seller_client, watch, dakar, admin_user
+):
+    from django.utils import timezone
+
+    seller = make_seller()
+    seller.status = SellerProfile.Status.APPROVED
+    seller.reviewed_by, seller.reviewed_at = admin_user, timezone.now()
+    seller.save()
+    client = seller_client(seller)
+    watch.commission_xof = 4_000
+    watch.save()
+
+    first = client.post(URL, _payload(dakar, (watch, 1)), format="json")
+    cancel = client.post(f"{URL}/{first.json()['id']}/cancel")
+    second = client.post(URL, _payload(dakar, (watch, 1)), format="json")
+    third = client.post(URL, _payload(dakar, (watch, 1)), format="json")
+
+    assert (first.status_code, cancel.status_code) == (201, 200)
+    assert second.status_code == 201  # l'essai est rendu après l'annulation
+    assert third.status_code == 403  # puis consommé par la nouvelle commande
+    assert third.json()["error"]["details"] == {"reason": "trial_used"}

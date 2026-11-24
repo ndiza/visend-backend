@@ -1,5 +1,6 @@
 """Abonnements vus par l'admin (SC-39) : historique et activation manuelle (DEC-71)."""
 
+from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
@@ -8,7 +9,9 @@ from rest_framework.views import APIView
 from apps.accounts.models import SellerProfile
 from apps.core.exceptions import error_response
 from apps.core.permissions import IsAdminRole
+from apps.subscriptions.api.views import QuoteSerializer
 from apps.subscriptions.models import Subscription, SubscriptionPlan
+from apps.subscriptions.proration import quotes_for
 from apps.subscriptions.selectors import catalog_access_for
 from apps.subscriptions.services import METHODS, SubscriptionError, activate_subscription
 
@@ -42,7 +45,7 @@ class SubscriptionRowSerializer(serializers.ModelSerializer):
 class ActivateSerializer(serializers.Serializer):
     level = serializers.IntegerField()
     months = serializers.IntegerField(min_value=1, max_value=12)
-    start = serializers.ChoiceField(["now", "after_current"])
+    start = serializers.ChoiceField(["now", "after_current", "upgrade"])
     method = serializers.ChoiceField(list(METHODS))
     reference = serializers.CharField(max_length=128)
 
@@ -75,6 +78,8 @@ class AdminSellerSubscriptionsView(APIView):
                 "grace_until": access.grace_until,
             },
             "history": SubscriptionRowSerializer(history, many=True).data,
+            # DEC-130 : prix de chaque niveau pour ce vendeur (montée au prorata).
+            "options": QuoteSerializer(quotes_for(seller, timezone.now()), many=True).data,
         }
 
     @extend_schema(responses=dict)
@@ -140,7 +145,7 @@ def subscription_rows(state: str = "") -> list[dict]:
         paid = (
             Subscription.objects.filter(seller=seller, status__in=_PAID_STATUSES)
             .exclude(ends_at=None)
-            .order_by("-ends_at")
+            .order_by("-ends_at", "-starts_at")
             .first()
         )
         payment = (

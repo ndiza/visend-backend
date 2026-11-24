@@ -4,8 +4,10 @@
    « en attente », puis la page de paiement Bictorys (Wave, Orange Money, carte).
 2. Bictorys nous avise (webhook) : avis authentifié, enregistré une seule fois, montant et
    devise recontrôlés, puis l'abonnement d'un mois est activé.
-   - Même niveau qu'un abonnement en cours : il démarre à la fin de celui-ci (continuité).
-   - Sinon (premier abonnement, niveau différent, abonnement coupé) : il démarre tout de suite.
+   - Même niveau ou niveau inférieur à un abonnement en cours : il démarre à la fin de
+     celui-ci (DEC-130 : la descente prend effet à l'échéance).
+   - Niveau supérieur : tout de suite, jusqu'à la même échéance, au prorata (DEC-130).
+   - Sinon (premier abonnement, abonnement coupé) : un mois, tout de suite.
 Le retour du navigateur n'active jamais rien (il peut être falsifié).
 """
 
@@ -21,7 +23,7 @@ from apps.core.working_time import add_months
 from apps.integrations import bictorys
 from apps.integrations.models import ProviderEvent
 from apps.subscriptions.models import Subscription, SubscriptionPayment, SubscriptionPlan
-from apps.subscriptions.selectors import last_paid_subscription
+from apps.subscriptions.proration import UPGRADE, live_subscription, quote
 from apps.subscriptions.services import SubscriptionError
 
 PROVIDER = "bictorys"
@@ -38,21 +40,30 @@ def start_checkout(seller: SellerProfile, level: int) -> str:
         raise SubscriptionError(
             "online_payment_unavailable", "Le paiement en ligne n'est pas encore disponible."
         )
+    offer = quote(seller, plan, timezone.now())
+    if offer.amount_due_xof <= 0:
+        raise SubscriptionError("unknown_level", "Ce changement de niveau n'est pas possible.")
     reference = str(uuid.uuid4())
     with transaction.atomic():
         subscription = Subscription.objects.create(
-            seller=seller, plan=plan, price_xof=plan.price_xof, status=Subscription.Status.PENDING
+            seller=seller,
+            plan=plan,
+            price_xof=offer.amount_due_xof,
+            status=Subscription.Status.PENDING,
+            # Montée de niveau : l'échéance est fixée dès maintenant (celle de la période en
+            # cours) ; le début sera l'instant du paiement confirmé.
+            ends_at=offer.ends_at if offer.kind == UPGRADE else None,
         )
         SubscriptionPayment.objects.create(
             subscription=subscription,
             provider=PROVIDER,
             provider_reference=reference,
-            amount_xof=plan.price_xof,
+            amount_xof=offer.amount_due_xof,
         )
     back = f"{settings.FRONTEND_URL}/app/abonnement"
     try:
         checkout = bictorys.create_checkout(
-            amount_xof=plan.price_xof,
+            amount_xof=offer.amount_due_xof,
             reference=reference,
             success_url=f"{back}?paiement=ok",
             error_url=f"{back}?paiement=echec",
@@ -117,18 +128,33 @@ def _activate(reference: str, payload: dict) -> str:
         subscription = payment.subscription
         seller = SellerProfile.objects.select_for_update().get(pk=subscription.seller_id)
         now = timezone.now()
-        current = last_paid_subscription(seller, now)
-        continues = (
-            current is not None
-            and current.ends_at > now
-            and current.plan_id == subscription.plan_id
-        )
-        starts_at = current.ends_at if continues else now
+        current = live_subscription(seller, now)
+        is_upgrade = subscription.ends_at is not None  # fixée au départ (DEC-130)
+        if is_upgrade:
+            if subscription.ends_at <= now:
+                # Payé après l'échéance visée : rien n'est activé, l'admin tranche (journal).
+                payment.status = SubscriptionPayment.Status.SUCCEEDED
+                payment.paid_at = now
+                payment.save(update_fields=["status", "paid_at", "updated_at"])
+                subscription.status = Subscription.Status.CANCELLED
+                subscription.save(update_fields=["status", "updated_at"])
+                record(
+                    None,
+                    "subscription.upgrade_paid_too_late",
+                    seller,
+                    after={"level": subscription.plan_id, "amount_xof": payment.amount_xof},
+                )
+                return "upgrade_too_late"
+            starts_at, ends_at = now, subscription.ends_at
+        else:
+            continues = current is not None and subscription.plan_id <= current.plan_id
+            starts_at = current.ends_at if continues else now
+            ends_at = add_months(starts_at, 1)
         Subscription.objects.filter(seller=seller, status=Subscription.Status.ACTIVE).update(
             status=Subscription.Status.EXPIRED
         )
         subscription.starts_at = starts_at
-        subscription.ends_at = add_months(starts_at, 1)
+        subscription.ends_at = ends_at
         subscription.status = Subscription.Status.ACTIVE
         subscription.save(update_fields=["starts_at", "ends_at", "status", "updated_at"])
         payment.status = SubscriptionPayment.Status.SUCCEEDED

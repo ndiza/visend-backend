@@ -1,3 +1,4 @@
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers
 from rest_framework.permissions import AllowAny
@@ -8,6 +9,7 @@ from apps.core.exceptions import error_response
 from apps.core.permissions import IsSeller
 from apps.integrations import bictorys
 from apps.subscriptions.models import Subscription, SubscriptionPlan
+from apps.subscriptions.proration import quotes_for
 from apps.subscriptions.selectors import catalog_access_for, renewal_reminder
 
 _AccessSerializer = inline_serializer(
@@ -155,3 +157,24 @@ class BictorysWebhookView(APIView):
         if isinstance(payload, dict):
             handle_webhook(payload)
         return Response(status=200)
+
+
+class QuoteSerializer(serializers.Serializer):
+    level = serializers.IntegerField()
+    kind = serializers.ChoiceField(["new", "renew", "upgrade", "downgrade"])
+    monthly_price_xof = serializers.IntegerField()
+    amount_due_xof = serializers.IntegerField()
+    starts_at = serializers.DateTimeField(allow_null=True)
+    ends_at = serializers.DateTimeField(allow_null=True)
+
+
+class SellerSubscriptionOptionsView(APIView):
+    """DEC-130 : prix de chaque niveau pour le vendeur connecté, maintenant. Une montée de
+    niveau se paie au prorata ; une descente prend effet à l'échéance."""
+
+    permission_classes = [IsSeller]
+
+    @extend_schema(responses=QuoteSerializer(many=True))
+    def get(self, request):
+        seller = request.user.seller_profile
+        return Response(QuoteSerializer(quotes_for(seller, timezone.now()), many=True).data)

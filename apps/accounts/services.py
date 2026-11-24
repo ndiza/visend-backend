@@ -19,7 +19,6 @@ from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core import signing
 from django.core.exceptions import ValidationError
-from django.core.mail import send_mail
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -28,6 +27,7 @@ from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
 from apps.accounts.models import PhoneVerification, SellerProfile
+from apps.integrations.email import send_action_email
 from apps.integrations.sms import get_sms_sender
 
 # Types et taille acceptés pour la photo de la CNI : PROPOSITION — NON VALIDÉE
@@ -131,12 +131,14 @@ EMAIL_TOKEN_MAX_AGE = 7 * 24 * 3600  # 7 jours
 def send_email_confirmation(user) -> None:
     token = signing.dumps({"u": str(user.public_id), "e": user.email}, salt=_EMAIL_SALT)
     link = f"{settings.FRONTEND_URL}/confirmer-email?jeton={token}"
-    send_mail(
-        "Confirmez votre adresse e-mail Access Digital Groupe",
-        f"Bonjour,\n\nConfirmez votre adresse e-mail en ouvrant ce lien :\n{link}\n\n"
-        "Si vous n'avez pas créé de compte Access Digital Groupe, ignorez ce message.",
-        None,
-        [user.email],
+    send_action_email(
+        to=user.email,
+        subject="Confirmez votre adresse e-mail Access Digital Groupe",
+        greeting="Bonjour,",
+        intro="Confirmez votre adresse e-mail en ouvrant ce lien :",
+        action_label="Confirmer mon adresse",
+        link=link,
+        outro="Si vous n'avez pas créé de compte Access Digital Groupe, ignorez ce message.",
     )
 
 
@@ -172,12 +174,14 @@ def send_password_reset(email: str) -> None:
     uid = urlsafe_base64_encode(force_bytes(user.pk))
     token = default_token_generator.make_token(user)
     link = f"{settings.FRONTEND_URL}/mot-de-passe/nouveau?uid={uid}&jeton={token}"
-    send_mail(
-        "Choisir un nouveau mot de passe Access Digital Groupe",
-        f"Bonjour,\n\nPour choisir un nouveau mot de passe, ouvrez ce lien :\n{link}\n\n"
-        "Ce lien ne sert qu'une fois. Si vous n'avez rien demandé, ignorez ce message.",
-        None,
-        [user.email],
+    send_action_email(
+        to=user.email,
+        subject="Choisir un nouveau mot de passe Access Digital Groupe",
+        greeting="Bonjour,",
+        intro="Pour choisir un nouveau mot de passe, ouvrez ce lien :",
+        action_label="Choisir un mot de passe",
+        link=link,
+        outro="Ce lien ne sert qu'une fois. Si vous n'avez rien demandé, ignorez ce message.",
     )
 
 

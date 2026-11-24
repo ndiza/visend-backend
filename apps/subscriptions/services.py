@@ -3,6 +3,8 @@
 DEC-71 : renouvellement par paiement manuel. L'admin choisit le niveau, la durée, le moyen
 de paiement, la référence et **la date de début** (aujourd'hui, ou à la suite de la période
 en cours) : aucune règle de début n'est déduite à sa place. Montant = prix du niveau × mois.
+DEC-130 : « upgrade » = montée de niveau en cours de période, tout de suite et jusqu'à la même
+échéance, au prorata de la différence (même calcul que le paiement en ligne).
 Tout est journalisé (DEC-97).
 """
 
@@ -63,10 +65,25 @@ def activate_subscription(
             # « À la suite » : exactement à la fin de la période précédente, même pendant
             # la grâce. Pour ne pas faire payer ces jours-là, l'admin choisit « aujourd'hui ».
             starts_at = current.ends_at
+        elif start == "upgrade":
+            from apps.subscriptions.proration import upgrade_amount
+
+            if current is None or current.ends_at <= now or current.plan_id >= level:
+                raise SubscriptionError(
+                    "no_upgrade",
+                    "Pas de montée de niveau possible : il faut un abonnement en cours à un "
+                    "niveau inférieur.",
+                )
+            starts_at = now
         else:
             raise SubscriptionError("invalid_start", "Début inconnu.")
-        ends_at = add_months(starts_at, months)
-        amount = plan.price_xof * months
+        if start == "upgrade":
+            ends_at = current.ends_at
+            amount = upgrade_amount(plan.price_xof - current.plan.price_xof, now, ends_at)
+            months = 0  # pas de mois entier : le reste de la période en cours
+        else:
+            ends_at = add_months(starts_at, months)
+            amount = plan.price_xof * months
 
         # Un seul abonnement « actif » à la fois : l'ancien garde son historique de paiement.
         Subscription.objects.filter(seller=seller, status=Subscription.Status.ACTIVE).update(

@@ -168,9 +168,20 @@ BICTORYS_API_KEY = os.environ.get("BICTORYS_API_KEY", "")
 BICTORYS_WEBHOOK_SECRET = os.environ.get("BICTORYS_WEBHOOK_SECRET", "")
 BICTORYS_BASE_URL = os.environ.get("BICTORYS_BASE_URL", "https://api.test.bictorys.com")
 
-# DEC-116 : e-mails (confirmation d'adresse, mot de passe oublié). En développement, ils
-# s'affichent dans les journaux du serveur ; le prestataire de production reste à choisir.
-EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+# DEC-116 : e-mails (confirmation d'adresse, mot de passe oublié). DEC-128 : prestataire branché
+# par SMTP standard (Brevo recommandé, tout prestataire SMTP convient). Sans EMAIL_HOST, les
+# e-mails s'affichent dans les journaux du serveur (développement uniquement).
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "true").lower() == "true"
+EMAIL_TIMEOUT = 10  # secondes : un prestataire lent ne bloque pas l'inscription
+EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND") or (
+    "django.core.mail.backends.smtp.EmailBackend"
+    if EMAIL_HOST
+    else "django.core.mail.backends.console.EmailBackend"
+)
 DEFAULT_FROM_EMAIL = os.environ.get(
     "DEFAULT_FROM_EMAIL", "Access Digital Groupe <no-reply@visend.local>"
 )

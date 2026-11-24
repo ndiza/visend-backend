@@ -3147,6 +3147,25 @@ paths:
               schema:
                 $ref: '#/components/schemas/Checkout'
           description: ''
+  /api/v1/seller/subscriptions/options:
+    get:
+      operationId: v1_seller_subscriptions_options_list
+      description: |-
+        DEC-130 : prix de chaque niveau pour le vendeur connecté, maintenant. Une montée de
+        niveau se paie au prorata ; une descente prend effet à l'échéance.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Quote'
+          description: ''
   /api/v1/webhooks/bictorys:
     post:
       operationId: v1_webhooks_bictorys_create
@@ -5039,6 +5058,44 @@ components:
       required:
       - plans
       - products
+    Quote:
+      type: object
+      properties:
+        level:
+          type: integer
+        kind:
+          $ref: '#/components/schemas/QuoteKindEnum'
+        monthly_price_xof:
+          type: integer
+        amount_due_xof:
+          type: integer
+        starts_at:
+          type: string
+          format: date-time
+          nullable: true
+        ends_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - amount_due_xof
+      - ends_at
+      - kind
+      - level
+      - monthly_price_xof
+      - starts_at
+    QuoteKindEnum:
+      enum:
+      - new
+      - renew
+      - upgrade
+      - downgrade
+      type: string
+      description: |-
+        * `new` - new
+        * `renew` - renew
+        * `upgrade` - upgrade
+        * `downgrade` - downgrade
     Reason:
       type: object
       properties:
@@ -5540,10 +5597,12 @@ components:
       enum:
       - now
       - after_current
+      - upgrade
       type: string
       description: |-
         * `now` - now
         * `after_current` - after_current
+        * `upgrade` - upgrade
     StateEnum:
       enum:
       - none

@@ -22,6 +22,7 @@ from apps.subscriptions.api.views import (
     SellerAccessView,
     SellerCheckoutView,
     SellerSubscriptionHistoryView,
+    SellerSubscriptionOptionsView,
 )
 
 city_router = SimpleRouter(trailing_slash=False, use_regex_path=False)
@@ -34,6 +35,11 @@ api_v1: list = [
         "seller/subscriptions",
         SellerSubscriptionHistoryView.as_view(),
         name="seller-subscriptions",
+    ),
+    path(
+        "seller/subscriptions/options",
+        SellerSubscriptionOptionsView.as_view(),
+        name="seller-subscription-options",
     ),
     path(
         "seller/subscriptions/checkout",
