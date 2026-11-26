@@ -19,8 +19,10 @@ from apps.subscriptions.api.admin_views import (
 )
 from apps.subscriptions.api.views import (
     BictorysWebhookView,
+    SaspayWebhookView,
     SellerAccessView,
     SellerCheckoutView,
+    SellerPaymentSyncView,
     SellerSubscriptionHistoryView,
     SellerSubscriptionOptionsView,
 )
@@ -47,6 +49,12 @@ api_v1: list = [
         name="seller-subscription-checkout",
     ),
     path("webhooks/bictorys", BictorysWebhookView.as_view(), name="bictorys-webhook"),
+    path("webhooks/saspay", SaspayWebhookView.as_view(), name="saspay-webhook"),
+    path(
+        "seller/subscriptions/sync",
+        SellerPaymentSyncView.as_view(),
+        name="seller-subscription-sync",
+    ),
     path("admin/plans", AdminPlansView.as_view(), name="admin-plans"),
     path("admin/subscriptions", AdminSubscriptionListView.as_view(), name="admin-subscriptions"),
     path("admin/journal", AdminJournalView.as_view(), name="admin-journal"),

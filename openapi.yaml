@@ -3166,11 +3166,38 @@ paths:
                 items:
                   $ref: '#/components/schemas/Quote'
           description: ''
+  /api/v1/seller/subscriptions/sync:
+    post:
+      operationId: v1_seller_subscriptions_sync_create
+      description: |-
+        Au retour de la page de paiement : relit chez le prestataire les paiements en attente
+        du vendeur connecté (au cas où l'avis n'est pas encore arrivé). Jamais d'activation sur la
+        seule parole du navigateur : l'état vient du prestataire.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
   /api/v1/webhooks/bictorys:
     post:
       operationId: v1_webhooks_bictorys_create
       description: Avis de paiement Bictorys. Toujours 200 une fois authentifié (Bictorys
         réessaie sinon).
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/webhooks/saspay:
+    post:
+      operationId: v1_webhooks_saspay_create
+      description: |-
+        Avis SasPay (DEC-133). Signature HMAC vérifiée ; ensuite toujours 200 (sinon SasPay
+        réessaie). L'avis déclenche la relecture des paiements en attente chez SasPay.
       tags:
       - v1
       security:
@@ -5190,7 +5217,7 @@ components:
             » (DEC-83)'
         online_payment:
           type: boolean
-          description: 'DEC-124 : paiement en ligne Bictorys disponible (sinon, WhatsApp)'
+          description: 'DEC-124/DEC-133 : paiement en ligne disponible (sinon, WhatsApp)'
       required:
       - can_order
       - can_upgrade

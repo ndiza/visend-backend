@@ -3,12 +3,14 @@ from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.core.exceptions import error_response
 from apps.core.permissions import IsSeller
-from apps.integrations import bictorys
+from apps.integrations import bictorys, saspay
 from apps.subscriptions.models import Subscription, SubscriptionPlan
+from apps.subscriptions.online import is_available as online_payment_available
 from apps.subscriptions.proration import quotes_for
 from apps.subscriptions.selectors import catalog_access_for, renewal_reminder
 
@@ -33,7 +35,7 @@ _AccessSerializer = inline_serializer(
             help_text="Un niveau supérieur existe : encart « Passez au niveau supérieur » (DEC-83)"
         ),
         "online_payment": serializers.BooleanField(
-            help_text="DEC-124 : paiement en ligne Bictorys disponible (sinon, WhatsApp)"
+            help_text="DEC-124/DEC-133 : paiement en ligne disponible (sinon, WhatsApp)"
         ),
     },
 )
@@ -62,7 +64,7 @@ class SellerAccessView(APIView):
                 and SubscriptionPlan.objects.filter(
                     is_active=True, level__gt=access.level
                 ).exists(),
-                "online_payment": bictorys.is_configured(),
+                "online_payment": online_payment_available(),
             }
         )
 
@@ -178,3 +180,46 @@ class SellerSubscriptionOptionsView(APIView):
     def get(self, request):
         seller = request.user.seller_profile
         return Response(QuoteSerializer(quotes_for(seller, timezone.now()), many=True).data)
+
+
+class SaspayWebhookView(APIView):
+    """Avis SasPay (DEC-133). Signature HMAC vérifiée ; ensuite toujours 200 (sinon SasPay
+    réessaie). L'avis déclenche la relecture des paiements en attente chez SasPay."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+
+    @extend_schema(request=None, responses=None)
+    def post(self, request):
+        import json
+
+        from apps.subscriptions.online import handle_saspay_webhook
+
+        raw = request.body
+        if not saspay.webhook_is_authentic(request.headers, raw):
+            return Response(status=403)
+        try:
+            payload = json.loads(raw or b"{}")
+        except ValueError:
+            return Response(status=200)
+        if isinstance(payload, dict):
+            handle_saspay_webhook(payload)
+        return Response(status=200)
+
+
+class SellerPaymentSyncView(APIView):
+    """Au retour de la page de paiement : relit chez le prestataire les paiements en attente
+    du vendeur connecté (au cas où l'avis n'est pas encore arrivé). Jamais d'activation sur la
+    seule parole du navigateur : l'état vient du prestataire."""
+
+    permission_classes = [IsSeller]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
+
+    @extend_schema(request=None, responses={204: None})
+    def post(self, request):
+        from apps.subscriptions.online import SASPAY, active_provider, reconcile_saspay
+
+        if active_provider() == SASPAY:
+            reconcile_saspay(request.user.seller_profile)
+        return Response(status=204)
