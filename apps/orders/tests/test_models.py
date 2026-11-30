@@ -40,9 +40,10 @@ def test_dec64_unknown_status_is_rejected(make_order):
         order.save()
 
 
-def test_dec50_an_order_in_dakar_has_no_transport_fee(make_order):
-    with pytest.raises(IntegrityError), transaction.atomic():
-        make_order(transport_fee_xof=1_000)
+def test_dec134_an_order_in_dakar_keeps_its_zone_fee(make_order):
+    order = make_order(transport_fee_xof=1_500)
+
+    assert order.transport_fee_xof == 1_500
 
 
 def test_dec54_an_order_outside_dakar_keeps_the_city_fee(make_order, thies):

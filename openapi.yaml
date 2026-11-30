@@ -272,6 +272,60 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdminWorkQueues'
           description: ''
+  /api/v1/admin/delivery-zones:
+    get:
+      operationId: v1_admin_delivery_zones_list
+      description: Tarifs des 5 zones de Dakar et du forfait hors de Dakar (DEC-134,
+        DEC-135).
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminZone'
+          description: ''
+  /api/v1/admin/delivery-zones/{number}:
+    patch:
+      operationId: v1_admin_delivery_zones_partial_update
+      description: Tarifs des 5 zones de Dakar et du forfait hors de Dakar (DEC-134,
+        DEC-135).
+      parameters:
+      - in: path
+        name: number
+        schema:
+          type: integer
+          maximum: 32767
+          minimum: 0
+        description: Un(une) valeur unique identifiant ce(cette) delivery zone.
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminZone'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminZone'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminZone'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminZone'
+          description: ''
   /api/v1/admin/disputes:
     get:
       operationId: v1_admin_disputes_list
@@ -2545,8 +2599,8 @@ paths:
   /api/v1/seller/delivery-cities:
     get:
       operationId: v1_seller_delivery_cities_list
-      description: Villes de la grille, pour le formulaire de commande (DEC-50, DEC-54,
-        DEC-55).
+      description: Quartiers de Dakar et villes, pour le formulaire de commande (DEC-134,
+        DEC-135).
       tags:
       - v1
       security:
@@ -3259,13 +3313,17 @@ components:
         name:
           type: string
           maxLength: 100
+        zone:
+          type: integer
+          maximum: 32767
+          minimum: 0
+          description: '1 à 5 : quartier de Dakar ; 0 : hors Dakar'
         is_dakar:
           type: boolean
+          readOnly: true
         transport_fee_xof:
           type: integer
-          maximum: 9223372036854775807
-          minimum: 0
-          format: int64
+          readOnly: true
         is_active:
           type: boolean
         updated_at:
@@ -3274,8 +3332,11 @@ components:
           readOnly: true
       required:
       - id
+      - is_dakar
       - name
+      - transport_fee_xof
       - updated_at
+      - zone
     AdminDispute:
       type: object
       properties:
@@ -3864,6 +3925,32 @@ components:
       - payments_pending
       - refused_returns_pending
       - sellers_to_review
+    AdminZone:
+      type: object
+      properties:
+        number:
+          type: integer
+          readOnly: true
+        label:
+          type: string
+          readOnly: true
+        is_dakar:
+          type: boolean
+          readOnly: true
+        fee_xof:
+          type: integer
+          maximum: 1000000
+          minimum: 1
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - fee_xof
+      - is_dakar
+      - label
+      - number
+      - updated_at
     CarrierKindEnum:
       enum:
       - visend_courier
@@ -4122,14 +4209,17 @@ components:
           maxLength: 100
         is_dakar:
           type: boolean
+        zone:
+          type: integer
+          description: '1 à 5 : Dakar ; 0 : hors de Dakar'
         transport_fee_xof:
           type: integer
-          maximum: 9223372036854775807
-          minimum: 0
-          format: int64
+          description: Tarif payé par le client en plus des produits
       required:
       - id
       - name
+      - transport_fee_xof
+      - zone
     DeliveryQuote:
       type: object
       properties:
@@ -4873,13 +4963,17 @@ components:
         name:
           type: string
           maxLength: 100
+        zone:
+          type: integer
+          maximum: 32767
+          minimum: 0
+          description: '1 à 5 : quartier de Dakar ; 0 : hors Dakar'
         is_dakar:
           type: boolean
+          readOnly: true
         transport_fee_xof:
           type: integer
-          maximum: 9223372036854775807
-          minimum: 0
-          format: int64
+          readOnly: true
         is_active:
           type: boolean
         updated_at:
@@ -4943,6 +5037,26 @@ components:
           nullable: true
           description: Plus petit niveau qui voit ce produit (seuils de commission
             DEC-136), ou null
+          readOnly: true
+    PatchedAdminZone:
+      type: object
+      properties:
+        number:
+          type: integer
+          readOnly: true
+        label:
+          type: string
+          readOnly: true
+        is_dakar:
+          type: boolean
+          readOnly: true
+        fee_xof:
+          type: integer
+          maximum: 1000000
+          minimum: 1
+        updated_at:
+          type: string
+          format: date-time
           readOnly: true
     PatchedMediaPosition:
       type: object

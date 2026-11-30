@@ -8,7 +8,7 @@ ORDERS = "/api/v1/admin/orders"
 
 def _paid_order(admin_client, shipped, lines, kept):
     order = shipped(lines)
-    amount = sum(p.price_xof * q for p, q in kept)
+    amount = sum(p.price_xof * q for p, q in kept) + order.transport_fee_xof  # DEC-134
     admin_client.post(
         f"{ORDERS}/{order.public_id}/delivery",
         {

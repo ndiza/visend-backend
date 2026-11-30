@@ -19,7 +19,10 @@ def _kept(*lines):
 def _deliver(client, order, kept, amount=None):
     payload = {"outcome": "delivered", "kept": _kept(*kept)}
     if amount is not None:
-        payload["amount_collected_xof"] = amount
+        # DEC-134 : dans Dakar, le livreur encaisse aussi la livraison.
+        payload["amount_collected_xof"] = amount + (
+            order.transport_fee_xof if order.is_dakar else 0
+        )
     return client.post(f"{ORDERS}/{order.public_id}/delivery", payload, format="json")
 
 
@@ -30,7 +33,7 @@ def _journal(client, order):
 # --- Devis de livraison (A4, A5)
 
 
-def test_quote_in_dakar_is_the_kept_products_only(admin_client, shipped, watch, bag):
+def test_quote_in_dakar_is_the_kept_products_plus_delivery(admin_client, shipped, watch, bag):
     order = shipped([(watch, 2), (bag, 1)])
 
     quote = admin_client.post(
@@ -41,20 +44,18 @@ def test_quote_in_dakar_is_the_kept_products_only(admin_client, shipped, watch, 
 
     assert quote == {
         "products_xof": 2 * watch.price_xof,
-        "transport_xof": 0,
-        "to_collect_xof": 2 * watch.price_xof,
+        "transport_xof": 2_500,  # DEC-134 : zone 5 ; livraison due en entier (DEC-43)
+        "to_collect_xof": 2 * watch.price_xof + 2_500,
         "commission_xof": 2 * watch.commission_xof,
         "nothing_kept": False,
     }
     # Le serveur accepte exactement ce montant à la saisie, et rien d'autre.
     assert (
-        _deliver(
-            admin_client, order, [(watch, 2), (bag, 0)], quote["to_collect_xof"] + 1
-        ).status_code
+        _deliver(admin_client, order, [(watch, 2), (bag, 0)], quote["products_xof"] + 1).status_code
         == 409
     )
     assert (
-        _deliver(admin_client, order, [(watch, 2), (bag, 0)], quote["to_collect_xof"]).status_code
+        _deliver(admin_client, order, [(watch, 2), (bag, 0)], quote["products_xof"]).status_code
         == 200
     )
 
@@ -138,9 +139,10 @@ def test_journal_keeps_the_cash_amount(admin_client, shipped, watch):
 
     journal = {e["action"]: e for e in _journal(admin_client, order)}
 
-    assert journal["order.delivery_recorded"]["after"]["amount_collected_xof"] == watch.price_xof
+    cash = watch.price_xof + order.transport_fee_xof
+    assert journal["order.delivery_recorded"]["after"]["amount_collected_xof"] == cash
     assert journal["order.cash_remitted"]["label"] == "Espèces reçues"
-    assert journal["order.cash_remitted"]["after"]["amount_xof"] == watch.price_xof
+    assert journal["order.cash_remitted"]["after"]["amount_xof"] == cash
 
 
 def test_seller_journal_shows_decisions_with_reason_and_cni_views(
@@ -184,7 +186,7 @@ def test_cash_is_overdue_24_hours_after_collection(admin_client, shipped, watch)
     remittance.save()
     body = admin_client.get(f"{ORDERS}/{order.public_id}").json()
     assert body["cash"]["overdue"] is True
-    assert body["cash"]["amount_xof"] == watch.price_xof
+    assert body["cash"]["amount_xof"] == watch.price_xof + order.transport_fee_xof
     assert admin_client.get("/api/v1/admin/dashboard").json()["cash_overdue"] == 1
 
     admin_client.post(f"{ORDERS}/{order.public_id}/cash-remittance")

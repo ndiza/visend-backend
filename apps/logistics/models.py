@@ -5,26 +5,58 @@ from django.db.models import F, Q
 from apps.core.models import AppendOnlyModel, TimeStampedModel
 
 
-class DeliveryCity(TimeStampedModel):
-    """Grille des villes de livraison, tenue par l'admin (DEC-54).
+class DeliveryZone(TimeStampedModel):
+    """Tarif de livraison payé par le client final, en plus des produits (DEC-134, DEC-135).
 
-    Dans Dakar, la livraison est gratuite pour le client, à la charge de VISEND (DEC-50).
-    Hors de Dakar, le client paie le transport de sa ville (DEC-35, DEC-54).
+    Zones 1 à 5 : quartiers de Dakar. Zone 0 : forfait unique hors de Dakar. L'admin modifie
+    les prix ; un tarif est figé sur la commande à sa création.
+    """
+
+    OUTSIDE_DAKAR = 0
+    DEFAULT_DAKAR = 5  # DEC-134 : quartier absent de la liste → tarif de la zone 5
+
+    number = models.PositiveSmallIntegerField(primary_key=True)
+    fee_xof = models.PositiveBigIntegerField()
+
+    class Meta:
+        ordering = ["number"]
+        constraints = [
+            models.CheckConstraint(condition=Q(number__lte=5), name="delivery_zone_0_to_5"),
+        ]
+
+    @property
+    def is_dakar(self) -> bool:
+        return self.number != self.OUTSIDE_DAKAR
+
+    @property
+    def label(self) -> str:
+        return f"Zone {self.number}" if self.is_dakar else "Hors de Dakar"
+
+    def __str__(self):
+        return f"{self.label} ({self.fee_xof} XOF)"
+
+
+class DeliveryCity(TimeStampedModel):
+    """Lieu de livraison tenu par l'admin : quartier de Dakar ou ville hors de Dakar.
+
+    Son tarif vient de sa zone (DEC-134, DEC-135) ; `is_dakar` suit toujours la zone.
     """
 
     name = models.CharField(max_length=100, unique=True)
+    zone = models.ForeignKey(DeliveryZone, on_delete=models.PROTECT, related_name="places")
     is_dakar = models.BooleanField(default=False)
-    transport_fee_xof = models.PositiveBigIntegerField(default=0)
     is_active = models.BooleanField(default=True)
 
     class Meta:
         ordering = ["name"]
-        constraints = [
-            models.CheckConstraint(
-                condition=Q(is_dakar=False) | Q(transport_fee_xof=0),
-                name="delivery_city_dakar_is_free",
-            ),
-        ]
+
+    def save(self, *args, **kwargs):
+        self.is_dakar = self.zone_id != DeliveryZone.OUTSIDE_DAKAR
+        super().save(*args, **kwargs)
+
+    @property
+    def transport_fee_xof(self) -> int:
+        return self.zone.fee_xof
 
     def __str__(self):
         return self.name

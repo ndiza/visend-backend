@@ -15,7 +15,10 @@ def _deliver(client, order, kept, amount=None):
         "kept": [{"product_id": str(p.public_id), "quantity": q} for p, q in kept],
     }
     if amount is not None:
-        payload["amount_collected_xof"] = amount
+        # DEC-134 : dans Dakar, le livreur encaisse aussi la livraison.
+        payload["amount_collected_xof"] = amount + (
+            order.transport_fee_xof if order.is_dakar else 0
+        )
     assert (
         client.post(f"{ORDERS}/{order.public_id}/delivery", payload, format="json").status_code
         == 200
@@ -46,7 +49,7 @@ def test_dakar_sales_and_margin_count_only_kept_and_paid_products(admin_client, 
     assert _month(admin_client) == {
         "sales_xof": 30_000,
         "subscriptions_xof": 0,
-        "transport_xof": 0,  # gratuit dans Dakar
+        "transport_xof": 2_500,  # DEC-134 : livraison payée par le client dans Dakar
         "margin_xof": (15_000 - 8_000 - 3_000) * 2,  # le sac refusé ne compte pas
         "return_costs_xof": 0,
         "deductions_recovered_xof": 0,

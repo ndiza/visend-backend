@@ -45,11 +45,22 @@ def test_dec41_dec55_an_order_outside_dakar_with_two_products(client, watch, bag
     assert body["can_cancel"] is True
 
 
-def test_dec50_delivery_in_dakar_is_free_for_the_customer(client, watch, dakar):
+def test_dec134_the_customer_pays_the_dakar_zone_fee_on_top(client, watch, dakar):
     body = client.post(URL, _payload(dakar, (watch, 1)), format="json").json()
 
-    assert body["totals"]["transport_xof"] == 0
-    assert body["totals"]["to_announce_xof"] == 15_000
+    assert body["totals"]["transport_xof"] == 2_500
+    assert body["totals"]["to_announce_xof"] == 17_500
+    # La commission du vendeur n'est pas touchée par la livraison.
+    assert body["totals"]["expected_commission_xof"] == 3_000
+
+
+def test_dec134_each_neighbourhood_pays_its_zone_fee(client, watch):
+    from apps.logistics.models import DeliveryCity
+
+    plateau = DeliveryCity.objects.get(name="Plateau")
+    body = client.post(URL, _payload(plateau, (watch, 1)), format="json").json()
+
+    assert body["totals"]["transport_xof"] == 1_500
 
 
 def test_br_ord_09_prices_and_commissions_are_frozen_on_the_order(client, watch, dakar):
@@ -207,7 +218,11 @@ def test_an_invalid_idempotency_key_is_refused(client, watch, dakar):
 def test_delivery_cities_list_dakar_first_with_fees(client, dakar, thies):
     cities = client.get("/api/v1/seller/delivery-cities").json()
 
-    assert [(c["name"], c["transport_fee_xof"]) for c in cities] == [("Dakar", 0), ("Thiès", 2_500)]
+    by_name = {c["name"]: (c["is_dakar"], c["zone"], c["transport_fee_xof"]) for c in cities}
+    assert by_name["Plateau"] == (True, 1, 1_500)
+    assert by_name["Dakar"] == (True, 5, 2_500)
+    assert by_name["Thiès"] == (False, 0, 2_500)
+    assert cities[-1]["name"] == "Thiès"  # Dakar d'abord
 
 
 def test_dec110_the_seller_must_confirm_having_called_the_client(client, watch, dakar):

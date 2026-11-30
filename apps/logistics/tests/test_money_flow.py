@@ -49,7 +49,10 @@ def _deliver(client, order, kept, amount=None):
         "kept": [{"product_id": str(p.public_id), "quantity": q} for p, q in kept],
     }
     if amount is not None:
-        payload["amount_collected_xof"] = amount
+        # DEC-134 : dans Dakar, le livreur encaisse aussi la livraison.
+        payload["amount_collected_xof"] = amount + (
+            order.transport_fee_xof if order.is_dakar else 0
+        )
     return client.post(f"{ORDERS}/{order.public_id}/delivery", payload, format="json")
 
 
@@ -90,13 +93,13 @@ def test_dakar_full_flow_from_delivery_to_commission_paid(admin_client, shipped,
     assert order.status == Order.Status.COMMISSION_PAID
 
 
-def test_dec50_the_cash_must_match_the_kept_products(admin_client, shipped, watch):
+def test_dec134_the_cash_must_match_the_kept_products_and_delivery(admin_client, shipped, watch):
     order = shipped([(watch, 2)])
 
     response = _deliver(admin_client, order, [(watch, 2)], amount=29_000)
 
     assert response.status_code == 409
-    assert response.json()["error"]["details"] == {"expected_xof": 30_000, "received_xof": 29_000}
+    assert response.json()["error"]["details"] == {"expected_xof": 32_500, "received_xof": 31_500}
     order.refresh_from_db()
     assert order.status == Order.Status.SHIPPING  # rien n'a été enregistré
 
@@ -134,7 +137,7 @@ def test_dec43_dec45_after_delivery_the_seller_sees_the_kept_amounts(
 
     # Le sac refusé ne compte plus : ni dans le montant encaissé, ni dans la commission.
     assert totals["products_xof"] == 30_000
-    assert totals["to_announce_xof"] == 30_000
+    assert totals["to_announce_xof"] == 32_500  # DEC-134 : livraison en plus, due en entier
     assert totals["expected_commission_xof"] == 6_000
     assert totals["counts_kept_only"] is True
 

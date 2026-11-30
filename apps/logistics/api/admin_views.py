@@ -1,4 +1,7 @@
-"""Grille des villes de livraison tenue par l'admin (SC-40, DEC-54). Changements journalisés."""
+"""Quartiers, villes et tarifs de livraison tenus par l'admin (SC-40, DEC-134, DEC-135).
+
+Changements journalisés. Un tarif ne s'applique qu'aux nouvelles commandes.
+"""
 
 from django.db import IntegrityError, transaction
 from drf_spectacular.utils import extend_schema
@@ -11,26 +14,56 @@ from apps.audit.selectors import journal_for
 from apps.audit.services import record
 from apps.core.exceptions import error_response
 from apps.core.permissions import IsAdminRole
-from apps.logistics.models import DeliveryCity
+from apps.logistics.models import DeliveryCity, DeliveryZone
 
-FIELDS = ("name", "is_dakar", "transport_fee_xof", "is_active")
+FIELDS = ("name", "zone_id", "is_active")
 
 
 class AdminCitySerializer(serializers.ModelSerializer):
+    zone = serializers.PrimaryKeyRelatedField(
+        queryset=DeliveryZone.objects.all(), help_text="1 à 5 : quartier de Dakar ; 0 : hors Dakar"
+    )
+    transport_fee_xof = serializers.IntegerField(source="zone.fee_xof", read_only=True)
+
     class Meta:
         model = DeliveryCity
-        fields = ["id", "name", "is_dakar", "transport_fee_xof", "is_active", "updated_at"]
-        read_only_fields = ["id", "updated_at"]
+        fields = ["id", "name", "zone", "is_dakar", "transport_fee_xof", "is_active", "updated_at"]
+        read_only_fields = ["id", "is_dakar", "updated_at"]
 
-    def validate(self, attrs):
-        is_dakar = attrs.get("is_dakar", getattr(self.instance, "is_dakar", False))
-        fee = attrs.get("transport_fee_xof", getattr(self.instance, "transport_fee_xof", 0))
-        if is_dakar and fee:
-            # DEC-50 : dans Dakar, la livraison est gratuite pour le client.
-            raise serializers.ValidationError(
-                {"transport_fee_xof": "Dans Dakar, la livraison est gratuite : tarif 0."}
-            )
-        return attrs
+
+class AdminZoneSerializer(serializers.ModelSerializer):
+    label = serializers.CharField(read_only=True)
+    is_dakar = serializers.BooleanField(read_only=True)
+    fee_xof = serializers.IntegerField(min_value=1, max_value=1_000_000)
+
+    class Meta:
+        model = DeliveryZone
+        fields = ["number", "label", "is_dakar", "fee_xof", "updated_at"]
+        read_only_fields = ["number", "updated_at"]
+
+
+class AdminZoneViewSet(mixins.ListModelMixin, mixins.UpdateModelMixin, viewsets.GenericViewSet):
+    """Tarifs des 5 zones de Dakar et du forfait hors de Dakar (DEC-134, DEC-135)."""
+
+    permission_classes = [IsAdminRole]
+    serializer_class = AdminZoneSerializer
+    queryset = DeliveryZone.objects.order_by("number")
+    pagination_class = None
+    http_method_names = ["get", "patch"]
+
+    def perform_update(self, serializer):
+        with transaction.atomic():
+            zone = DeliveryZone.objects.select_for_update().get(pk=serializer.instance.pk)
+            before = zone.fee_xof
+            zone = serializer.save()
+            if before != zone.fee_xof:
+                record(
+                    self.request.user,
+                    "zone.updated",
+                    zone,
+                    before={"fee_xof": before},
+                    after={"fee_xof": zone.fee_xof},
+                )
 
 
 class AdminCityViewSet(
@@ -43,14 +76,14 @@ class AdminCityViewSet(
 
     permission_classes = [IsAdminRole]
     serializer_class = AdminCitySerializer
-    queryset = DeliveryCity.objects.order_by("-is_dakar", "name")
+    queryset = DeliveryCity.objects.select_related("zone").order_by("-is_dakar", "zone", "name")
     http_method_names = ["get", "post", "patch"]
 
     def create(self, request, *args, **kwargs):
         try:
             return super().create(request, *args, **kwargs)
         except IntegrityError:
-            return error_response(request, 400, "city_exists", "Cette ville existe déjà.")
+            return error_response(request, 400, "city_exists", "Ce lieu existe déjà.")
 
     def perform_create(self, serializer):
         with transaction.atomic():

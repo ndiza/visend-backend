@@ -42,13 +42,13 @@ def test_the_quote_creates_and_reserves_nothing(client, watch, dakar):
     assert watch.stock_available == 5
 
 
-def test_dec50_dakar_is_free_and_no_city_means_transport_unknown(client, watch, dakar):
+def test_dec134_dakar_pays_its_zone_and_no_city_means_transport_unknown(client, watch, dakar):
     in_dakar = client.post(
         QUOTE, {"items": _items((watch, 1)), "delivery_city_id": dakar.id}, format="json"
     ).json()
     no_city = client.post(QUOTE, {"items": _items((watch, 1))}, format="json").json()
 
-    assert (in_dakar["transport_xof"], in_dakar["to_announce_xof"]) == (0, 15_000)
+    assert (in_dakar["transport_xof"], in_dakar["to_announce_xof"]) == (2_500, 17_500)
     assert (no_city["transport_xof"], no_city["to_announce_xof"], no_city["city"]) == (
         None,
         15_000,

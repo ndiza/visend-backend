@@ -67,9 +67,8 @@ def month_finance(now: datetime | None = None) -> MonthFinance:
         ) * kept
 
     transport = sum(
-        Order.objects.filter(pk__in=paid_order_ids, is_dakar=False).values_list(
-            "transport_fee_xof", flat=True
-        )
+        # DEC-134 : la livraison est payée par le client, dans Dakar comme ailleurs.
+        Order.objects.filter(pk__in=paid_order_ids).values_list("transport_fee_xof", flat=True)
     )
     subscriptions = sum(
         SubscriptionPayment.objects.filter(

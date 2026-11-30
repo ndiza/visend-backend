@@ -110,12 +110,12 @@ def product(db):
 
 @pytest.fixture
 def dakar(db):
-    return DeliveryCity.objects.create(name="Dakar", is_dakar=True, transport_fee_xof=0)
+    return DeliveryCity.objects.create(name="Dakar", zone_id=5)  # DEC-134 : 2 500 F
 
 
 @pytest.fixture
 def thies(db):
-    return DeliveryCity.objects.create(name="Thiès", is_dakar=False, transport_fee_xof=2_500)
+    return DeliveryCity.objects.create(name="Thiès", zone_id=0)  # DEC-135 : 2 500 F
 
 
 @pytest.fixture

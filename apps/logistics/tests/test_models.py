@@ -7,14 +7,18 @@ from django.utils import timezone
 from apps.logistics.models import CashRemittance, DeliveryCity, MobilePayment
 
 
+def test_dec134_a_dakar_place_takes_the_fee_of_its_zone(dakar):
+    assert (dakar.is_dakar, dakar.transport_fee_xof) == (True, 2_500)
+
+
+def test_dec135_a_city_outside_dakar_pays_the_flat_fee(thies):
+    assert (thies.is_dakar, thies.transport_fee_xof) == (False, 2_500)
+
+
 @pytest.mark.django_db
-def test_dec50_dakar_cannot_have_a_transport_fee():
-    with pytest.raises(IntegrityError), transaction.atomic():
-        DeliveryCity.objects.create(name="Dakar", is_dakar=True, transport_fee_xof=1_000)
-
-
-def test_dec54_a_city_outside_dakar_has_its_own_fee(thies):
-    assert thies.transport_fee_xof == 2_500
+def test_is_dakar_always_follows_the_zone():
+    place = DeliveryCity.objects.create(name="Fass Delorme", zone_id=1, is_dakar=False)
+    assert place.is_dakar is True
 
 
 def test_dec46_a_remittance_is_confirmed_by_an_admin(make_order):

@@ -65,7 +65,7 @@ def _ship_deliver_remit(admin_client, admin_user, order, kept, amount):
     payload = {
         "outcome": "delivered",
         "kept": [{"product_id": str(p.public_id), "quantity": q} for p, q in kept],
-        "amount_collected_xof": amount,
+        "amount_collected_xof": amount + order.transport_fee_xof,  # DEC-134
     }
     delivered = admin_client.post(f"{ORDERS}/{order.public_id}/delivery", payload, format="json")
     assert delivered.status_code == 200, delivered.json()

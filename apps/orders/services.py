@@ -96,15 +96,20 @@ def _check_lines(lines: list[OrderLineRequest]) -> list[UUID]:
 
 
 def _active_city(delivery_city_id: int) -> DeliveryCity:
-    city = DeliveryCity.objects.filter(pk=delivery_city_id, is_active=True).first()
+    city = (
+        DeliveryCity.objects.select_related("zone")
+        .filter(pk=delivery_city_id, is_active=True)
+        .first()
+    )
     if city is None:
         raise OrderError("unknown_city", "Ville de livraison inconnue.")
     return city
 
 
 def transport_fee_for(city: DeliveryCity) -> int:
-    """DEC-50 : livraison gratuite pour le client dans Dakar ; DEC-54 : tarif de la ville sinon."""
-    return 0 if city.is_dakar else city.transport_fee_xof
+    """DEC-134, DEC-135 : tarif de la zone du lieu (quartier de Dakar ou forfait hors Dakar),
+    payé par le client en plus des produits."""
+    return city.zone.fee_xof
 
 
 @dataclass

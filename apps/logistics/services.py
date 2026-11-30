@@ -58,11 +58,12 @@ def record_delivery(
         if outcome == DeliveryAttempt.Outcome.DELIVERED:
             _record_kept_items(order, admin, kept or {})
             if order.is_dakar:
-                expected = kept_total_xof(order)
+                # DEC-134 : le livreur encaisse les produits gardés et la livraison.
+                expected = kept_total_xof(order) + order.transport_fee_xof
                 if amount_collected_xof != expected:
                     raise OrderError(
                         "amount_mismatch",
-                        "Le montant encaissé ne correspond pas aux produits gardés.",
+                        "Le montant encaissé ne correspond pas aux produits et à la livraison.",
                         {"expected_xof": expected, "received_xof": amount_collected_xof},
                     )
                 CashRemittance.objects.create(
@@ -101,18 +102,19 @@ def _checked_kept(order: Order, kept: dict[UUID, int]) -> dict:
 def delivery_quote(order: Order, kept: dict[UUID, int]) -> dict:
     """Montant à encaisser pour ces quantités gardées, avant toute saisie (SC-35, SC-36).
 
-    Mêmes calculs que la saisie : produits gardés (DEC-43) + transport de la commande, qui vaut
-    0 dans Dakar (DEC-50) et reste dû en entier hors de Dakar (DEC-51) ; commission par
-    exemplaire gardé (DEC-45). Ne modifie rien.
+    Mêmes calculs que la saisie : produits gardés (DEC-43) + livraison de la commande, due en
+    entier (DEC-43, DEC-134, DEC-135) ; commission par exemplaire gardé (DEC-45). Ne modifie rien.
     """
     items = _checked_kept(order, kept)
     products = sum(items[pid].unit_price_xof * qty for pid, qty in kept.items())
+    nothing_kept = sum(kept.values()) == 0
     return {
         "products_xof": products,
         "transport_xof": order.transport_fee_xof,
-        "to_collect_xof": products + order.transport_fee_xof,
+        # Refus total : le client ne paie rien (DEC-84, DEC-85 pour la suite).
+        "to_collect_xof": 0 if nothing_kept else products + order.transport_fee_xof,
         "commission_xof": sum(items[pid].unit_commission_xof * qty for pid, qty in kept.items()),
-        "nothing_kept": sum(kept.values()) == 0,
+        "nothing_kept": nothing_kept,
     }
 
 
@@ -200,7 +202,7 @@ def confirm_mobile_payment(
             raise OrderError(
                 "invalid_transition", "Aucun paiement mobile attendu pour cette commande."
             )
-        expected = kept_total_xof(order) + order.transport_fee_xof  # DEC-51 : transport en entier
+        expected = kept_total_xof(order) + order.transport_fee_xof  # DEC-43 : livraison en entier
         if amount_xof != expected:
             raise OrderError(
                 "amount_mismatch",

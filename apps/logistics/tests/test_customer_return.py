@@ -13,7 +13,7 @@ def _paid(client, shipped, watch, quantity=2):
         {
             "outcome": "delivered",
             "kept": [{"product_id": str(watch.public_id), "quantity": quantity}],
-            "amount_collected_xof": watch.price_xof * quantity,
+            "amount_collected_xof": watch.price_xof * quantity + order.transport_fee_xof,
         },
         format="json",
     )

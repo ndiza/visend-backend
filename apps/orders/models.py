@@ -61,7 +61,7 @@ class Order(PublicIdModel, TimeStampedModel):
     customer_comment = models.TextField(blank=True)
     preferred_delivery_slot = models.CharField(max_length=100, blank=True)
 
-    # Livraison (DEC-50, DEC-52, DEC-54). Ville et frais figés à la création.
+    # Livraison (DEC-134, DEC-135). Lieu et tarif de sa zone figés à la création.
     delivery_city = models.ForeignKey(DeliveryCity, on_delete=models.PROTECT, related_name="+")
     is_dakar = models.BooleanField()
     transport_fee_xof = models.PositiveBigIntegerField(default=0)
@@ -100,11 +100,6 @@ class Order(PublicIdModel, TimeStampedModel):
             models.CheckConstraint(
                 condition=Q(plan_level_at_creation__gte=1, plan_level_at_creation__lte=4),
                 name="order_plan_level_1_to_4",
-            ),
-            # DEC-50 : dans Dakar, la livraison est gratuite pour le client.
-            models.CheckConstraint(
-                condition=Q(is_dakar=False) | Q(transport_fee_xof=0),
-                name="order_dakar_delivery_free",
             ),
             models.CheckConstraint(
                 condition=Q(carrier_kind__in=["", "visend_courier", "external_carrier"]),

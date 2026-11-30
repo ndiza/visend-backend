@@ -1,4 +1,7 @@
-"""Importe la grille des villes depuis le modèle docs/operations/grille-transport-modele.csv.
+"""Importe les lieux de livraison depuis le modèle docs/operations/grille-transport-modele.csv.
+
+Colonnes : ville ; zone (1 à 5 pour un quartier de Dakar, 0 hors de Dakar) ; active.
+Les tarifs se règlent par zone dans l'espace admin (DEC-134, DEC-135).
 
 Usage : python manage.py import_delivery_cities fichier.csv --admin fondateur [--dry-run]
 Tout ou rien : la moindre ligne invalide annule l'import. Chaque création ou changement est
@@ -13,7 +16,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from apps.audit.services import record
-from apps.logistics.models import DeliveryCity
+from apps.logistics.models import DeliveryCity, DeliveryZone
 
 YES, NO = {"oui", "o", "yes", "1", "vrai"}, {"non", "n", "no", "0", "faux"}
 
@@ -39,28 +42,27 @@ class Command(BaseCommand):
         actor = get_user_model().objects.filter(username=admin, role="admin").first()
         if actor is None:
             raise CommandError(f"Administrateur « {admin} » introuvable.")
+        zones = set(DeliveryZone.objects.values_list("number", flat=True))
         rows = []
         with Path(path).open(encoding="utf-8-sig", newline="") as handle:
             for line, row in enumerate(csv.DictReader(handle, delimiter=";"), start=2):
                 name = (row.get("ville") or "").strip()
                 if not name:
                     continue
-                is_dakar = _bool(row.get("dans_dakar", ""), line, "dans_dakar")
-                raw_fee = (row.get("tarif_transport_xof") or "").replace(" ", "").strip()
-                if not raw_fee.isdigit():
-                    raise CommandError(f"Ligne {line} ({name}) : tarif manquant ou invalide.")
-                fee = int(raw_fee)
-                if is_dakar and fee:
-                    raise CommandError(f"Ligne {line} ({name}) : dans Dakar, le tarif doit être 0.")
+                raw_zone = (row.get("zone") or "").strip()
+                if not raw_zone.isdigit() or int(raw_zone) not in zones:
+                    raise CommandError(
+                        f"Ligne {line} ({name}) : zone manquante ou invalide (0 à 5)."
+                    )
                 active = _bool(row.get("active") or "oui", line, "active")
-                rows.append((name, is_dakar, fee, active))
+                rows.append((name, int(raw_zone), active))
         if not rows:
             raise CommandError("Aucune ville dans le fichier.")
 
         created = updated = 0
         with transaction.atomic():
-            for name, is_dakar, fee, active in rows:
-                values = {"is_dakar": is_dakar, "transport_fee_xof": fee, "is_active": active}
+            for name, zone, active in rows:
+                values = {"zone_id": zone, "is_active": active}
                 city = DeliveryCity.objects.filter(name__iexact=name).first()
                 if city is None:
                     city = DeliveryCity.objects.create(name=name, **values)
