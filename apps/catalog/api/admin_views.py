@@ -26,7 +26,7 @@ from apps.core.exceptions import error_response
 from apps.core.permissions import IsAdminRole
 from apps.inventory.models import StockMovement
 from apps.inventory.services import StockError, adjust_stock
-from apps.subscriptions.models import SubscriptionPlan
+from apps.subscriptions.selectors import level_for_commission
 
 EDITABLE = (
     "name",
@@ -35,6 +35,7 @@ EDITABLE = (
     "commission_xof",
     "purchase_price_xof",
     "in_public_preview",
+    "visible_in_trial",
     "status",
 )
 
@@ -65,7 +66,7 @@ class AdminProductSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(source="public_id", read_only=True)
     media = AdminMediaSerializer(many=True, read_only=True)
     visible_from_level = serializers.SerializerMethodField(
-        help_text="Plus petit niveau qui voit ce produit (commission ≤ prix du niveau), ou null"
+        help_text="Plus petit niveau qui voit ce produit (seuils de commission DEC-136), ou null"
     )
     # DEC-108 : prix d'achat obligatoire à la création et à chaque modification.
     purchase_price_xof = serializers.IntegerField(min_value=1, required=False, allow_null=True)
@@ -95,6 +96,7 @@ class AdminProductSerializer(serializers.ModelSerializer):
             "commission_xof",
             "purchase_price_xof",
             "in_public_preview",
+            "visible_in_trial",
             "category",
             "stock_available",
             "status",
@@ -106,17 +108,8 @@ class AdminProductSerializer(serializers.ModelSerializer):
         read_only_fields = ["stock_available", "created_at", "updated_at"]
 
     def get_visible_from_level(self, product) -> int | None:
-        """Même règle que le catalogue vendeur (DEC-21) : commission ≤ prix du niveau."""
-        plan = (
-            SubscriptionPlan.objects.filter(is_active=True, price_xof__gte=product.commission_xof)
-            .order_by("level")
-            .first()
-        )
-        if plan:
-            return plan.level
-        # DEC-121 : commission au-delà du dernier prix, visible au niveau le plus haut.
-        top = SubscriptionPlan.objects.filter(is_active=True).order_by("-level").first()
-        return top.level if top else None
+        """Même règle que le catalogue vendeur (DEC-136)."""
+        return level_for_commission(product.commission_xof)
 
 
 class StockInputSerializer(serializers.Serializer):

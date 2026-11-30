@@ -18,7 +18,13 @@ _AccessSerializer = inline_serializer(
     name="SellerAccess",
     fields={
         "level": serializers.IntegerField(allow_null=True),
-        "visibility_threshold_xof": serializers.IntegerField(allow_null=True),
+        "commission_below_xof": serializers.IntegerField(
+            allow_null=True,
+            help_text="DEC-136 : commissions visibles sous ce montant ; null = sans limite",
+        ),
+        "trial_only": serializers.BooleanField(
+            help_text="DEC-137 : essai gratuit, seuls les produits cochés par l'admin"
+        ),
         "subscription_state": serializers.ChoiceField(
             ["none", "trial", "active", "grace", "expired"]
         ),
@@ -29,7 +35,7 @@ _AccessSerializer = inline_serializer(
         "renewal_reminder": serializers.ChoiceField(
             ["soon", "today"],
             allow_null=True,
-            help_text="Rappel : 3 jours avant l'échéance ou le jour même (DEC-71)",
+            help_text="Rappel : 2 jours avant l'échéance ou le jour même (DEC-120)",
         ),
         "can_upgrade": serializers.BooleanField(
             help_text="Un niveau supérieur existe : encart « Passez au niveau supérieur » (DEC-83)"
@@ -52,7 +58,8 @@ class SellerAccessView(APIView):
         return Response(
             {
                 "level": access.level,
-                "visibility_threshold_xof": access.visibility_threshold_xof,
+                "commission_below_xof": access.commission_below_xof,
+                "trial_only": access.trial_only,
                 "subscription_state": access.subscription_state,
                 "ends_at": access.ends_at,
                 "grace_until": access.grace_until,

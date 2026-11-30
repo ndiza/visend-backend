@@ -34,7 +34,7 @@ class Product(PublicIdModel, TimeStampedModel):
     exclusivement par catalog.selectors.
 
     Non implémenté, en attente de décision : commission strictement inférieure au prix
-    (BR-CAT-13, proposition), commission supérieure à 24 900 XOF (PD-04).
+    (BR-CAT-13, proposition).
     """
 
     class Status(models.TextChoices):
@@ -51,6 +51,8 @@ class Product(PublicIdModel, TimeStampedModel):
     purchase_price_xof = models.PositiveBigIntegerField(null=True, blank=True)
     # DEC-81 : l'admin coche les produits montrés sur la page publique (environ 6).
     in_public_preview = models.BooleanField(default=False)
+    # DEC-137 : l'admin coche les produits qu'un vendeur en essai gratuit peut voir et vendre.
+    visible_in_trial = models.BooleanField(default=False)
     # DEC-114 : rayon du catalogue. Facultatif : sans catégorie, le produit va dans « Autres ».
     category = models.ForeignKey(
         Category, on_delete=models.SET_NULL, null=True, blank=True, related_name="products"

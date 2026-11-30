@@ -21,7 +21,7 @@ def test_dec119_a_new_seller_starts_a_free_trial_at_level_1(approved_seller):
     access = catalog_access_for(approved_seller)
 
     assert access.subscription_state == "trial"
-    assert (access.level, access.visibility_threshold_xof) == (1, 9_900)
+    assert (access.level, access.commission_below_xof, access.trial_only) == (1, 10_000, True)
     assert (access.can_order, access.reason) == (True, "ok")
 
 
@@ -60,14 +60,14 @@ def test_dec119_no_trial_after_a_paid_subscription(approved_seller, subscribe):
     assert access.can_order is False
 
 
-def test_dec21_the_threshold_is_the_monthly_price_even_for_several_months(
+def test_dec136_the_threshold_comes_from_the_level_even_for_several_months(
     approved_seller, subscribe
 ):
     subscription = subscribe(approved_seller, 1)
     subscription.price_xof = 9_900 * 3  # 3 mois payés d'un coup
     subscription.save()
 
-    assert catalog_access_for(approved_seller).visibility_threshold_xof == 9_900
+    assert catalog_access_for(approved_seller).commission_below_xof == 10_000
 
 
 def test_active_subscription_of_an_approved_seller_allows_ordering(approved_seller, subscribe):
@@ -75,7 +75,7 @@ def test_active_subscription_of_an_approved_seller_allows_ordering(approved_sell
 
     access = catalog_access_for(approved_seller)
 
-    assert (access.level, access.visibility_threshold_xof) == (2, 14_900)
+    assert (access.level, access.commission_below_xof) == (2, 15_000)
     assert access.subscription_state == "active"
     assert (access.can_order, access.reason) == (True, "ok")
 
@@ -85,7 +85,7 @@ def test_dec75_unapproved_seller_sees_the_catalog_but_cannot_order(seller, subsc
 
     access = catalog_access_for(seller)
 
-    assert access.visibility_threshold_xof == 9_900
+    assert access.commission_below_xof == 10_000
     assert (access.can_order, access.reason) == (False, "account_pending_review")
 
 
@@ -106,7 +106,7 @@ def test_dec70_dec73_after_grace_last_paid_level_is_visible_without_ordering(
     access = catalog_access_for(approved_seller)
 
     assert access.subscription_state == "expired"
-    assert access.visibility_threshold_xof == 19_900
+    assert (access.commission_below_xof, access.unlimited) == (None, True)
     assert (access.can_order, access.reason) == (False, "subscription_expired")
 
 
@@ -185,7 +185,7 @@ def test_dec80_a_suspended_seller_sees_no_catalog_and_cannot_order(
     access = catalog_access_for(approved_seller)
     client = seller_client(approved_seller)
 
-    assert access.visibility_threshold_xof is None
+    assert access.level is None
     assert (access.can_order, access.reason) == (False, "account_suspended")
     assert client.get("/api/v1/seller/products").json()["count"] == 0
     assert client.get(f"/api/v1/seller/products/{product.public_id}").status_code == 404

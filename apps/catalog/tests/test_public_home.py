@@ -32,15 +32,21 @@ def test_shows_plans_and_only_ticked_published_products_with_their_level(anonymo
     _product("Drone", 15_000)
     _product("Caché", 5_000, preview=False)
     _product("Brouillon", 5_000, status="draft")
-    _product("Grosse commission", 99_000)  # DEC-121 : visible au niveau 4
+    _product("Sac", 12_000)
+    _product("Grosse commission", 99_000)  # DEC-136 : niveau 3, sans limite
 
     body = anonymous.get(URL).json()
 
     assert [p["level"] for p in body["plans"]] == [1, 2, 3, 4]
-    assert [(p["name"], p["commission_xof"], p["required_level"]) for p in body["products"]] == [
-        ("Montre", 7_500, 1),
+    # DEC-136 : seuils affichés au public (« commission minimale de … par vente »).
+    assert [p["min_commission_xof"] for p in body["plans"]] == [5_000, 10_000, 15_000, None]
+    assert sorted(
+        (p["name"], p["commission_xof"], p["required_level"]) for p in body["products"]
+    ) == [
         ("Drone", 15_000, 3),
-        ("Grosse commission", 99_000, 4),
+        ("Grosse commission", 99_000, 3),
+        ("Montre", 7_500, 1),
+        ("Sac", 12_000, 2),
     ]
 
 

@@ -8,13 +8,17 @@ from apps.core.models import TimeStampedModel
 class SubscriptionPlan(models.Model):
     """Niveau d'abonnement (DEC-14, DEC-18).
 
-    Le prix du niveau sert aussi de seuil de visibilité du catalogue : un vendeur voit les
-    produits dont la commission est inférieure ou égale au prix de son niveau (DEC-21).
+    Visibilité du catalogue (DEC-136, remplace DEC-21) : un vendeur voit les produits dont la
+    commission est strictement inférieure à `commission_below_xof` de son niveau ; vide = aucune
+    limite. Les niveaux s'additionnent. `min_commission_xof` est le seuil affiché au public
+    (« commission minimale de 5 000 F par vente ») ; il ne filtre rien.
     """
 
     level = models.PositiveSmallIntegerField(primary_key=True)
     label = models.CharField(max_length=64)
     price_xof = models.PositiveBigIntegerField()
+    commission_below_xof = models.PositiveBigIntegerField(null=True, blank=True)
+    min_commission_xof = models.PositiveBigIntegerField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
 
     class Meta:

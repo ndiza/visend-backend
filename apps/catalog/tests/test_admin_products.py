@@ -104,12 +104,21 @@ def test_an_entry_cannot_remove_stock(admin, created):
 
 
 def test_visible_from_level_follows_the_catalogue_rule(admin, created):
-    """DEC-21 : un niveau voit le produit si la commission est ≤ au prix du niveau."""
-    assert created["visible_from_level"] == 1  # 5 000 ≤ 9 900
+    """DEC-136 : niveau 1 sous 10 000 F, niveau 2 sous 15 000 F, niveau 3 au-delà."""
+    assert created["visible_from_level"] == 1  # 5 000 < 10 000
+    body = admin.patch(f"{URL}/{created['id']}", {"commission_xof": 10_000}, format="json").json()
+    assert body["visible_from_level"] == 2
     body = admin.patch(f"{URL}/{created['id']}", {"commission_xof": 15_000}, format="json").json()
-    assert body["visible_from_level"] == 3  # 15 000 > 14 900, ≤ 19 900
-    body = admin.patch(f"{URL}/{created['id']}", {"commission_xof": 30_000}, format="json").json()
-    assert body["visible_from_level"] == 4  # DEC-121 : au-delà de 24 900, niveau 4
+    assert body["visible_from_level"] == 3
+    body = admin.patch(f"{URL}/{created['id']}", {"commission_xof": 99_000}, format="json").json()
+    assert body["visible_from_level"] == 3
+
+
+def test_dec137_the_admin_ticks_products_visible_during_the_trial(admin, created):
+    assert created["visible_in_trial"] is False
+    body = admin.patch(f"{URL}/{created['id']}", {"visible_in_trial": True}, format="json")
+    assert body.status_code == 200 and body.json()["visible_in_trial"] is True
+    assert Product.objects.get(public_id=created["id"]).visible_in_trial is True
 
 
 def test_media_upload_follows_formats_and_removal_is_logged(admin, created, settings, tmp_path):

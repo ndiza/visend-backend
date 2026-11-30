@@ -1,8 +1,10 @@
 """Lectures du catalogue côté vendeur : point de passage UNIQUE de la règle de visibilité.
 
-DEC-21, DEC-23 : un vendeur ne voit et ne commande que les produits publiés dont la commission
-est inférieure ou égale au prix de son niveau. Toute lecture vendeur (liste, détail, recherche,
-médias) et toute création de commande passent par visible_products_for(). Ne jamais interroger
+DEC-136, DEC-23 : un vendeur ne voit et ne commande que les produits publiés dont la commission
+est strictement inférieure au seuil de son niveau (aucune limite aux niveaux 3 et 4). DEC-137 :
+pendant l'essai gratuit, seulement les produits cochés « visibles pendant l'essai ».
+Toute lecture vendeur (liste, détail, recherche, médias) et toute création de commande passent
+par visible_products_for(). Ne jamais interroger
 Product.objects directement depuis une vue vendeur (backend-architecture §4).
 """
 
@@ -18,12 +20,14 @@ from apps.subscriptions.selectors import catalog_access_for
 
 def visible_products_for(seller: SellerProfile, now: datetime | None = None) -> QuerySet[Product]:
     access = catalog_access_for(seller, now)
-    if access.visibility_threshold_xof is None:
+    if access.level is None:
         return Product.objects.none()
     products = Product.objects.filter(status=Product.Status.PUBLISHED)
-    if access.unlimited:  # DEC-121 : niveau le plus haut, commission sans plafond
+    if access.trial_only:
+        products = products.filter(visible_in_trial=True)
+    if access.unlimited or access.commission_below_xof is None:
         return products
-    return products.filter(commission_xof__lte=access.visibility_threshold_xof)
+    return products.filter(commission_xof__lt=access.commission_below_xof)
 
 
 def visible_media_for(

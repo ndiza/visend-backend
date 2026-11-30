@@ -3555,6 +3555,8 @@ components:
           nullable: true
         in_public_preview:
           type: boolean
+        visible_in_trial:
+          type: boolean
         category:
           type: string
           format: uuid
@@ -3580,8 +3582,8 @@ components:
         visible_from_level:
           type: integer
           nullable: true
-          description: Plus petit niveau qui voit ce produit (commission ≤ prix du
-            niveau), ou null
+          description: Plus petit niveau qui voit ce produit (seuils de commission
+            DEC-136), ou null
           readOnly: true
       required:
       - commission_xof
@@ -4912,6 +4914,8 @@ components:
           nullable: true
         in_public_preview:
           type: boolean
+        visible_in_trial:
+          type: boolean
         category:
           type: string
           format: uuid
@@ -4937,8 +4941,8 @@ components:
         visible_from_level:
           type: integer
           nullable: true
-          description: Plus petit niveau qui voit ce produit (commission ≤ prix du
-            niveau), ou null
+          description: Plus petit niveau qui voit ce produit (seuils de commission
+            DEC-136), ou null
           readOnly: true
     PatchedMediaPosition:
       type: object
@@ -5184,9 +5188,14 @@ components:
         level:
           type: integer
           nullable: true
-        visibility_threshold_xof:
+        commission_below_xof:
           type: integer
           nullable: true
+          description: 'DEC-136 : commissions visibles sous ce montant ; null = sans
+            limite'
+        trial_only:
+          type: boolean
+          description: 'DEC-137 : essai gratuit, seuls les produits cochés par l''admin'
         subscription_state:
           $ref: '#/components/schemas/SubscriptionStateEnum'
         ends_at:
@@ -5204,7 +5213,7 @@ components:
         renewal_reminder:
           nullable: true
           description: |-
-            Rappel : 3 jours avant l'échéance ou le jour même (DEC-71)
+            Rappel : 2 jours avant l'échéance ou le jour même (DEC-120)
 
             * `soon` - soon
             * `today` - today
@@ -5221,6 +5230,7 @@ components:
       required:
       - can_order
       - can_upgrade
+      - commission_below_xof
       - ends_at
       - grace_until
       - level
@@ -5228,7 +5238,7 @@ components:
       - reason
       - renewal_reminder
       - subscription_state
-      - visibility_threshold_xof
+      - trial_only
     SellerIndicators:
       type: object
       properties:
@@ -5929,8 +5939,13 @@ components:
           type: integer
         price_xof:
           type: integer
+        min_commission_xof:
+          type: integer
+          nullable: true
+          description: 'DEC-136 : seuil affiché au public ; null au niveau 4'
       required:
       - level
+      - min_commission_xof
       - price_xof
     _PreviewProduct:
       type: object

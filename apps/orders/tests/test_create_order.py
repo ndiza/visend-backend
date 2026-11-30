@@ -94,12 +94,12 @@ def test_dec66_insufficient_stock_refuses_the_whole_order(client, watch, bag, da
 
 
 def test_abuse_2_an_out_of_level_product_cannot_be_ordered(client, dakar):
-    """Abus n° 2 (BR-CAT-06) : niveau 2, produit à 14 901 XOF de commission → refus, rien créé."""
+    """Abus n° 2 (BR-CAT-06) : niveau 2, produit à 15 000 XOF de commission → refus, rien créé."""
     hidden = Product.objects.create(
         name="Caché",
         description="d",
         price_xof=50_000,
-        commission_xof=14_901,
+        commission_xof=15_000,
         stock_available=5,
         status="published",
     )
@@ -245,7 +245,8 @@ def test_dec119_a_trial_seller_places_one_order_then_must_subscribe(
     seller.reviewed_by, seller.reviewed_at = admin_user, timezone.now()
     seller.save()
     client = seller_client(seller)
-    watch.commission_xof = 4_000  # niveau 1 : commission ≤ 9 900
+    watch.commission_xof = 4_000  # niveau 1 : commission < 10 000
+    watch.visible_in_trial = True  # DEC-137
     watch.save()
 
     first = client.post(URL, _payload(dakar, (watch, 1)), format="json")
@@ -269,6 +270,7 @@ def test_dec129_after_cancelling_the_trial_order_the_seller_can_order_again(
     seller.save()
     client = seller_client(seller)
     watch.commission_xof = 4_000
+    watch.visible_in_trial = True
     watch.save()
 
     first = client.post(URL, _payload(dakar, (watch, 1)), format="json")
@@ -280,3 +282,23 @@ def test_dec129_after_cancelling_the_trial_order_the_seller_can_order_again(
     assert second.status_code == 201  # l'essai est rendu après l'annulation
     assert third.status_code == 403  # puis consommé par la nouvelle commande
     assert third.json()["error"]["details"] == {"reason": "trial_used"}
+
+
+def test_dec137_a_trial_seller_cannot_order_a_product_not_ticked_for_the_trial(
+    make_seller, seller_client, watch, dakar, admin_user
+):
+    from django.utils import timezone
+
+    seller = make_seller()
+    seller.status = SellerProfile.Status.APPROVED
+    seller.reviewed_by, seller.reviewed_at = admin_user, timezone.now()
+    seller.save()
+    watch.commission_xof = 4_000
+    watch.visible_in_trial = False
+    watch.save()
+
+    response = seller_client(seller).post(URL, _payload(dakar, (watch, 1)), format="json")
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "unknown_product"
+    assert Order.objects.filter(seller=seller).count() == 0

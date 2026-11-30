@@ -1,11 +1,12 @@
 """Accès d'un vendeur au catalogue et aux commandes, selon son abonnement et son compte.
 
 Règles appliquées :
-- DEC-21 : le seuil de visibilité est le prix du niveau payé.
+- DEC-136 (remplace DEC-21) : chaque niveau voit les commissions strictement inférieures à
+  son seuil (`SubscriptionPlan.commission_below_xof`) ; seuil vide = aucune limite.
 - DEC-120 (remplace la grâce de DEC-70) : l'abonnement est coupé le jour de l'échéance.
 - DEC-73 : après l'échéance, catalogue du dernier niveau payé, sans commande possible.
 - DEC-119 : essai gratuit au niveau 1 dès l'inscription, terminé dès la première commande.
-- DEC-121 : au niveau le plus haut, aucune limite de commission.
+- DEC-137 : pendant l'essai, seuls les produits cochés « visibles pendant l'essai ».
 - DEC-75 : pas de commande tant que l'admin n'a pas validé le compte.
 - DEC-80 : un vendeur suspendu ne voit plus le catalogue et ne peut plus commander.
 """
@@ -32,15 +33,18 @@ class CatalogAccess:
     """Ce que le vendeur peut voir et faire, à un instant donné."""
 
     level: int | None
-    visibility_threshold_xof: int | None
+    # Commission maximale exclue (DEC-136). None : aucune limite (si level) ou aucun accès.
+    commission_below_xof: int | None
     subscription_state: str  # "none" | "trial" | "active" | "grace" | "expired"
     ends_at: datetime | None
     grace_until: datetime | None
     can_order: bool
     # "ok" | "no_subscription" | "trial_used" | "subscription_expired" | "account_<statut>"
     reason: str
-    # DEC-121 : au niveau le plus haut, toutes les commissions (même au-delà de son prix).
+    # DEC-136 : niveau sans limite de commission (niveaux 3 et 4).
     unlimited: bool = False
+    # DEC-137 : essai gratuit, seuls les produits cochés par l'admin.
+    trial_only: bool = False
 
 
 def last_paid_subscription(seller: SellerProfile, now: datetime) -> Subscription | None:
@@ -60,10 +64,18 @@ def last_paid_subscription(seller: SellerProfile, now: datetime) -> Subscription
     )
 
 
-def top_level() -> int | None:
-    """Niveau le plus haut proposé (DEC-121 : pas de limite de commission à ce niveau)."""
-    plan = SubscriptionPlan.objects.filter(is_active=True).order_by("-level").first()
-    return plan.level if plan else None
+def plan_covers(plan: SubscriptionPlan, commission_xof: int) -> bool:
+    """DEC-136 : le niveau voit cette commission (strictement sous son seuil, ou sans seuil)."""
+    return plan.commission_below_xof is None or commission_xof < plan.commission_below_xof
+
+
+def level_for_commission(commission_xof: int, plans=None) -> int | None:
+    """Plus petit niveau actif qui voit un produit de cette commission (DEC-136)."""
+    plans = plans if plans is not None else SubscriptionPlan.objects.filter(is_active=True)
+    for plan in sorted(plans, key=lambda p: p.level):
+        if plan_covers(plan, commission_xof):
+            return plan.level
+    return None
 
 
 def trial_used(seller: SellerProfile) -> bool:
@@ -84,19 +96,21 @@ def _trial_access(seller: SellerProfile) -> CatalogAccess:
     approved = seller.status == SellerProfile.Status.APPROVED
     return CatalogAccess(
         level=plan.level,
-        visibility_threshold_xof=plan.price_xof,
+        commission_below_xof=plan.commission_below_xof,
         subscription_state="trial",
         ends_at=None,
         grace_until=None,
         can_order=approved,
         reason="ok" if approved else f"account_{seller.status}",
+        unlimited=plan.commission_below_xof is None,
+        trial_only=True,
     )
 
 
 def _no_access(reason: str) -> CatalogAccess:
     return CatalogAccess(
         level=None,
-        visibility_threshold_xof=None,
+        commission_below_xof=None,
         subscription_state="none",
         ends_at=None,
         grace_until=None,
@@ -121,7 +135,7 @@ def catalog_access_for(seller: SellerProfile, now: datetime | None = None) -> Ca
     if seller.status == SellerProfile.Status.SUSPENDED:
         return CatalogAccess(
             level=None,
-            visibility_threshold_xof=None,
+            commission_below_xof=None,
             subscription_state=_state(subscription, now) if subscription else "none",
             ends_at=subscription.ends_at if subscription else None,
             grace_until=subscription.ends_at + GRACE_PERIOD if subscription else None,
@@ -144,15 +158,14 @@ def catalog_access_for(seller: SellerProfile, now: datetime | None = None) -> Ca
 
     return CatalogAccess(
         level=subscription.plan_id,
-        # DEC-21 : le seuil est le prix MENSUEL du niveau. Le prix payé de l'abonnement couvre
-        # parfois plusieurs mois (activation manuelle) : il ne doit jamais servir de seuil.
-        visibility_threshold_xof=subscription.plan.price_xof,
+        # DEC-136 : le seuil vient du niveau, jamais du prix payé de l'abonnement.
+        commission_below_xof=subscription.plan.commission_below_xof,
         subscription_state=state,
         ends_at=subscription.ends_at,
         grace_until=grace_until,
         can_order=can_order,
         reason=reason,
-        unlimited=subscription.plan_id == top_level(),
+        unlimited=subscription.plan.commission_below_xof is None,
     )
 
 

@@ -133,7 +133,7 @@ def test_dec130_an_online_upgrade_pays_the_prorata_and_switches_now(
     assert upgraded.status == "active"
     assert upgraded.ends_at == current.ends_at  # même échéance
     access = catalog_access_for(approved_seller)
-    assert (access.level, access.visibility_threshold_xof) == (3, 19_900)
+    assert (access.level, access.unlimited) == (3, True)
 
 
 @pytest.mark.django_db

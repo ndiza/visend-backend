@@ -104,6 +104,7 @@ def product(db):
         commission_xof=3_000,
         stock_available=10,
         status=Product.Status.PUBLISHED,
+        visible_in_trial=True,
     )
 
 

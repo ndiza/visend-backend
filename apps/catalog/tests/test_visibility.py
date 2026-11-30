@@ -1,4 +1,4 @@
-"""Suite obligatoire « Visibilité par niveau » (testing-strategy §4, DEC-21, DEC-23).
+"""Suite obligatoire « Visibilité par niveau » (testing-strategy §4, DEC-136, DEC-23).
 
 Table de vérité BR-CAT-04 (business-rules/catalog-pricing-stock.md §2), appliquée à la liste,
 au détail, à la recherche et au téléchargement des médias. La création de commande est
@@ -10,14 +10,18 @@ from django.core.files.base import ContentFile
 
 from apps.catalog.models import Product, ProductMedia
 
-LEVEL_PRICES = {1: 9_900, 2: 14_900, 3: 19_900, 4: 24_900}
-BOUNDARY_COMMISSIONS = [9_900, 9_901, 14_900, 14_901, 19_900, 19_901, 24_900, 24_901]
+# DEC-136 : commission strictement sous le seuil du niveau ; niveaux 3 et 4 sans limite.
+COMMISSION_BELOW = {1: 10_000, 2: 15_000, 3: None, 4: None}
+BOUNDARY_COMMISSIONS = [3_000, 5_000, 9_999, 10_000, 14_999, 15_000, 30_000]
 
-# DEC-121 : au niveau 4 (le plus haut), toutes les commissions sont visibles.
 TRUTH_TABLE = [
-    (commission, level, level == 4 or commission <= LEVEL_PRICES[level])
+    (
+        commission,
+        level,
+        COMMISSION_BELOW[level] is None or commission < COMMISSION_BELOW[level],
+    )
     for commission in BOUNDARY_COMMISSIONS
-    for level in LEVEL_PRICES
+    for level in COMMISSION_BELOW
 ]
 
 
@@ -29,6 +33,7 @@ def _product(commission, name=None, **overrides):
         "commission_xof": commission,
         "stock_available": 5,
         "status": Product.Status.PUBLISHED,
+        "visible_in_trial": True,
     }
     values.update(overrides)
     return Product.objects.create(**values)
@@ -99,14 +104,36 @@ def test_br_cat_04_without_paid_subscription_nothing_is_visible(
     client = seller_client(seller)
 
     assert client.get("/api/v1/seller/products").json()["count"] == 0
-    product = boundary_products[9_900]
+    product = boundary_products[5_000]
     assert client.get(f"/api/v1/seller/products/{product.public_id}").status_code == 404
 
 
 def test_dec119_the_trial_shows_the_level_1_catalogue(boundary_products, seller, seller_client):
     response = seller_client(seller).get("/api/v1/seller/products?page_size=100")
 
-    assert _listed_ids(response) == {str(boundary_products[9_900].public_id)}
+    level_1 = {str(boundary_products[c].public_id) for c in (3_000, 5_000, 9_999)}
+    assert _listed_ids(response) == level_1
+
+
+def test_dec137_the_trial_shows_only_products_ticked_by_the_admin(seller, seller_client):
+    """Pendant l'essai, un produit non coché reste caché, même dans le niveau 1."""
+    ticked = _product(5_000, name="Coché")
+    hidden = _product(5_000, name="Non coché", visible_in_trial=False)
+    client = seller_client(seller)
+
+    assert _listed_ids(client.get("/api/v1/seller/products")) == {str(ticked.public_id)}
+    assert client.get(f"/api/v1/seller/products/{hidden.public_id}").status_code == 404
+
+
+def test_dec137_a_paid_level_shows_products_not_ticked_for_the_trial(
+    client_at_level,
+):
+    """La case ne concerne que l'essai : un abonné voit tout son niveau."""
+    hidden = _product(5_000, visible_in_trial=False)
+
+    response = client_at_level(1).get(f"/api/v1/seller/products/{hidden.public_id}")
+
+    assert response.status_code == 200
 
 
 def test_a_pending_unpaid_upgrade_does_not_widen_visibility(
@@ -118,7 +145,7 @@ def test_a_pending_unpaid_upgrade_does_not_widen_visibility(
 
     response = seller_client(seller).get("/api/v1/seller/products?page_size=100")
 
-    assert str(boundary_products[9_901].public_id) not in _listed_ids(response)
+    assert str(boundary_products[10_000].public_id) not in _listed_ids(response)
 
 
 def test_abuse_4_pagination_totals_exclude_out_of_level_products(
@@ -127,16 +154,16 @@ def test_abuse_4_pagination_totals_exclude_out_of_level_products(
     """Abus n° 4 : les totaux de pagination ne révèlent pas les produits hors niveau."""
     response = client_at_level(1).get("/api/v1/seller/products?page_size=1")
 
-    assert response.json()["count"] == 1  # seul le produit à 9 900 XOF
+    assert response.json()["count"] == 3  # seulement les commissions sous 10 000 F
 
 
 def test_abuse_5_raising_the_commission_hides_the_product(product, client_at_level):
-    """Abus n° 5 : l'admin passe la commission au-dessus du niveau → le produit disparaît."""
+    """Abus n° 5 : l'admin passe la commission au seuil du niveau → le produit disparaît."""
     client = client_at_level(1)
     url = f"/api/v1/seller/products/{product.public_id}"
     assert client.get(url).status_code == 200
 
-    product.commission_xof = 9_901
+    product.commission_xof = 10_000
     product.save()
 
     assert client.get(url).status_code == 404

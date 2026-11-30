@@ -21,6 +21,7 @@ from apps.catalog.models import ProductMedia
 from apps.catalog.selectors import public_preview_products
 from apps.core.exceptions import error_response
 from apps.subscriptions.models import SubscriptionPlan
+from apps.subscriptions.selectors import level_for_commission
 
 PREVIEW_MAX = 6  # « environ 6 » (DEC-81) : au-delà, les commissions les plus basses d'abord
 
@@ -28,6 +29,9 @@ PREVIEW_MAX = 6  # « environ 6 » (DEC-81) : au-delà, les commissions les plus
 class _Plan(serializers.Serializer):
     level = serializers.IntegerField()
     price_xof = serializers.IntegerField()
+    min_commission_xof = serializers.IntegerField(
+        allow_null=True, help_text="DEC-136 : seuil affiché au public ; null au niveau 4"
+    )
 
 
 class _PreviewProduct(serializers.Serializer):
@@ -56,12 +60,8 @@ class PublicHomeView(APIView):
         plans = list(SubscriptionPlan.objects.filter(is_active=True).order_by("level"))
         products = []
         for product in public_preview_products():
-            # DEC-21 : niveau requis = plus petit niveau dont le prix couvre la commission.
-            # DEC-121 : au-delà du dernier prix, le niveau le plus haut suffit.
-            level = next(
-                (p.level for p in plans if p.price_xof >= product.commission_xof),
-                plans[-1].level if plans else None,
-            )
+            # DEC-136 : plus petit niveau qui voit cette commission.
+            level = level_for_commission(product.commission_xof, plans)
             if level is None:
                 continue
             image = _first_image(product)
@@ -83,7 +83,14 @@ class PublicHomeView(APIView):
         return Response(
             PublicHomeSerializer(
                 {
-                    "plans": [{"level": p.level, "price_xof": p.price_xof} for p in plans],
+                    "plans": [
+                        {
+                            "level": p.level,
+                            "price_xof": p.price_xof,
+                            "min_commission_xof": p.min_commission_xof,
+                        }
+                        for p in plans
+                    ],
                     "products": products,
                 }
             ).data
