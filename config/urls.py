@@ -16,6 +16,7 @@ from apps.subscriptions.api.admin_views import (
     AdminPlansView,
     AdminSellerSubscriptionsView,
     AdminSubscriptionListView,
+    AdminTrainingLinkViewSet,
 )
 from apps.subscriptions.api.views import (
     BictorysWebhookView,
@@ -25,11 +26,15 @@ from apps.subscriptions.api.views import (
     SellerPaymentSyncView,
     SellerSubscriptionHistoryView,
     SellerSubscriptionOptionsView,
+    SellerTrainingLinksView,
 )
 
 city_router = SimpleRouter(trailing_slash=False, use_regex_path=False)
 city_router.register("admin/cities", AdminCityViewSet, basename="admin-city")
 city_router.register("admin/delivery-zones", AdminZoneViewSet, basename="admin-delivery-zone")
+city_router.register(
+    "admin/training-links", AdminTrainingLinkViewSet, basename="admin-training-link"
+)
 
 # Endpoints métier (docs/api/api-specification.md).
 api_v1: list = [
@@ -58,6 +63,7 @@ api_v1: list = [
     ),
     path("admin/plans", AdminPlansView.as_view(), name="admin-plans"),
     path("admin/subscriptions", AdminSubscriptionListView.as_view(), name="admin-subscriptions"),
+    path("seller/training-links", SellerTrainingLinksView.as_view(), name="seller-training-links"),
     path("admin/journal", AdminJournalView.as_view(), name="admin-journal"),
     path(
         "admin/sellers/<uuid:public_id>/subscriptions",

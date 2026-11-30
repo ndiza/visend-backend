@@ -1,6 +1,6 @@
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
-from rest_framework import serializers
+from rest_framework import generics, serializers
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 from apps.core.exceptions import error_response
 from apps.core.permissions import IsSeller
 from apps.integrations import bictorys, saspay
-from apps.subscriptions.models import Subscription, SubscriptionPlan
+from apps.subscriptions.models import Subscription, SubscriptionPlan, TrainingLink
 from apps.subscriptions.online import is_available as online_payment_available
 from apps.subscriptions.proration import quotes_for
 from apps.subscriptions.selectors import catalog_access_for, renewal_reminder
@@ -234,3 +234,28 @@ class SellerPaymentSyncView(APIView):
         if active_provider() == SASPAY:
             reconcile_saspay(request.user.seller_profile)
         return Response(status=204)
+
+
+class SellerTrainingLinkSerializer(serializers.ModelSerializer):
+    level = serializers.IntegerField(source="level_id")
+
+    class Meta:
+        model = TrainingLink
+        fields = ["id", "level", "title", "url"]
+
+
+class SellerTrainingLinksView(generics.ListAPIView):
+    """DEC-141 : liens de formation du niveau du vendeur et des niveaux inférieurs, seulement
+    avec un abonnement payé en cours (ni pendant l'essai, ni après la coupure)."""
+
+    permission_classes = [IsSeller]
+    serializer_class = SellerTrainingLinkSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        access = catalog_access_for(self.request.user.seller_profile)
+        if access.level is None or access.subscription_state not in ("active", "grace"):
+            return TrainingLink.objects.none()
+        return TrainingLink.objects.filter(is_active=True, level_id__lte=access.level).order_by(
+            "level", "position", "id"
+        )

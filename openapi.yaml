@@ -2233,6 +2233,101 @@ paths:
                 items:
                   $ref: '#/components/schemas/SubscriptionListRow'
           description: ''
+  /api/v1/admin/training-links:
+    get:
+      operationId: v1_admin_training_links_list
+      description: 'Liens de formation par niveau (DEC-141). Ni argent ni stock :
+        pas de journal (DEC-97).'
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminTrainingLink'
+          description: ''
+    post:
+      operationId: v1_admin_training_links_create
+      description: 'Liens de formation par niveau (DEC-141). Ni argent ni stock :
+        pas de journal (DEC-97).'
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminTrainingLink'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AdminTrainingLink'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AdminTrainingLink'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTrainingLink'
+          description: ''
+  /api/v1/admin/training-links/{id}:
+    patch:
+      operationId: v1_admin_training_links_partial_update
+      description: 'Liens de formation par niveau (DEC-141). Ni argent ni stock :
+        pas de journal (DEC-97).'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminTrainingLink'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminTrainingLink'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedAdminTrainingLink'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTrainingLink'
+          description: ''
+    delete:
+      operationId: v1_admin_training_links_destroy
+      description: 'Liens de formation par niveau (DEC-141). Ni argent ni stock :
+        pas de journal (DEC-97).'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
   /api/v1/auth/csrf:
     get:
       operationId: v1_auth_csrf_retrieve
@@ -3234,6 +3329,25 @@ paths:
       responses:
         '204':
           description: No response body
+  /api/v1/seller/training-links:
+    get:
+      operationId: v1_seller_training_links_list
+      description: |-
+        DEC-141 : liens de formation du niveau du vendeur et des niveaux inférieurs, seulement
+        avec un abonnement payé en cours (ni pendant l'essai, ni après la coupure).
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SellerTrainingLink'
+          description: ''
   /api/v1/webhooks/bictorys:
     post:
       operationId: v1_webhooks_bictorys_create
@@ -3882,6 +3996,39 @@ components:
       - name
       - orders
       - sales_xof
+    AdminTrainingLink:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        level:
+          type: integer
+          maximum: 32767
+          minimum: 0
+        title:
+          type: string
+          maxLength: 150
+        url:
+          type: string
+          format: uri
+          maxLength: 500
+        position:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+        is_active:
+          type: boolean
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - id
+      - level
+      - title
+      - updated_at
+      - url
     AdminWorkQueues:
       type: object
       properties:
@@ -5038,6 +5185,33 @@ components:
           description: Plus petit niveau qui voit ce produit (seuils de commission
             DEC-136), ou null
           readOnly: true
+    PatchedAdminTrainingLink:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        level:
+          type: integer
+          maximum: 32767
+          minimum: 0
+        title:
+          type: string
+          maxLength: 150
+        url:
+          type: string
+          format: uri
+          maxLength: 500
+        position:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+        is_active:
+          type: boolean
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
     PatchedAdminZone:
       type: object
       properties:
@@ -5724,6 +5898,26 @@ components:
         * `active` - Active
         * `expired` - Expirée
         * `cancelled` - Annulée
+    SellerTrainingLink:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        level:
+          type: integer
+        title:
+          type: string
+          maxLength: 150
+        url:
+          type: string
+          format: uri
+          maxLength: 500
+      required:
+      - id
+      - level
+      - title
+      - url
     Signup:
       type: object
       properties:

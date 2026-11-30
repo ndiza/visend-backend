@@ -114,3 +114,23 @@ class SubscriptionPayment(TimeStampedModel):
                 name="subscription_payment_unique_ref",
             ),
         ]
+
+
+class TrainingLink(TimeStampedModel):
+    """Lien de formation ou de ressource, rattaché à un niveau (DEC-141).
+
+    Un vendeur dont l'abonnement est actif voit les liens de son niveau et des niveaux
+    inférieurs, et les ouvre d'un clic. Le lien pointe vers un contenu hébergé ailleurs.
+    """
+
+    level = models.ForeignKey(SubscriptionPlan, on_delete=models.PROTECT, related_name="+")
+    title = models.CharField(max_length=150)
+    url = models.URLField(max_length=500)
+    position = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["level", "position", "id"]
+
+    def __str__(self):
+        return self.title

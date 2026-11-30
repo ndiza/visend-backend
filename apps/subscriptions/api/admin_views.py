@@ -2,7 +2,7 @@
 
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import serializers, status
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -10,7 +10,7 @@ from apps.accounts.models import SellerProfile
 from apps.core.exceptions import error_response
 from apps.core.permissions import IsAdminRole
 from apps.subscriptions.api.views import QuoteSerializer
-from apps.subscriptions.models import Subscription, SubscriptionPlan
+from apps.subscriptions.models import Subscription, SubscriptionPlan, TrainingLink
 from apps.subscriptions.proration import quotes_for
 from apps.subscriptions.selectors import catalog_access_for
 from apps.subscriptions.services import METHODS, SubscriptionError, activate_subscription
@@ -193,3 +193,34 @@ class AdminSubscriptionListView(APIView):
                 subscription_rows(state if state in STATES else ""), many=True
             ).data
         )
+
+
+class AdminTrainingLinkSerializer(serializers.ModelSerializer):
+    level = serializers.PrimaryKeyRelatedField(queryset=SubscriptionPlan.objects.all())
+    url = serializers.URLField(max_length=500)
+
+    class Meta:
+        model = TrainingLink
+        fields = ["id", "level", "title", "url", "position", "is_active", "updated_at"]
+        read_only_fields = ["id", "updated_at"]
+
+    def validate_url(self, value: str) -> str:
+        if not value.lower().startswith(("https://", "http://")):
+            raise serializers.ValidationError("Indiquez un lien qui commence par https://.")
+        return value
+
+
+class AdminTrainingLinkViewSet(
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Liens de formation par niveau (DEC-141). Ni argent ni stock : pas de journal (DEC-97)."""
+
+    permission_classes = [IsAdminRole]
+    serializer_class = AdminTrainingLinkSerializer
+    queryset = TrainingLink.objects.order_by("level", "position", "id")
+    pagination_class = None
+    http_method_names = ["get", "post", "patch", "delete"]
