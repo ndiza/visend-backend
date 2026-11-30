@@ -61,8 +61,21 @@ def test_dec130_one_second_left_still_costs_at_least_one_franc():
 # --- Devis par niveau
 
 
+def _past_commitment(seller, subscribe):
+    """DEC-138 : un premier mois payé il y a plus de 3 mois (la descente est alors possible)."""
+    now = timezone.now()
+    subscribe(
+        seller,
+        2,
+        starts_at=now - timedelta(days=130),
+        ends_at=now - timedelta(days=100),
+        status="expired",
+    )
+
+
 @pytest.mark.django_db
 def test_dec130_quotes_for_a_seller_at_level_2(approved_seller, subscribe):
+    _past_commitment(approved_seller, subscribe)
     now = timezone.now()
     current = subscribe(
         approved_seller, 2, starts_at=now - timedelta(days=10), ends_at=now + timedelta(days=15)
@@ -101,6 +114,7 @@ def test_dec130_without_a_live_subscription_every_level_is_a_full_month(approved
 
 @pytest.mark.django_db
 def test_dec130_the_options_endpoint_lists_every_level(approved_seller, subscribe, seller_client):
+    _past_commitment(approved_seller, subscribe)
     subscribe(approved_seller, 2)
 
     rows = seller_client(approved_seller).get(OPTIONS).json()
@@ -143,6 +157,7 @@ def test_dec130_an_online_downgrade_starts_at_the_end_of_the_period(
     seller_client,
     online,  # noqa: F811
 ):
+    _past_commitment(approved_seller, subscribe)
     current = subscribe(approved_seller, 3)
     _start(seller_client, approved_seller, level=1)
     payment = SubscriptionPayment.objects.get(provider="bictorys")
@@ -220,3 +235,71 @@ def test_dec130_admin_upgrade_needs_a_lower_live_subscription(
             reference="WAVE-124",
         )
     assert error.value.code == "no_upgrade"
+
+
+# --- DEC-138 : 3 mois minimum avant de baisser de niveau
+
+
+@pytest.mark.django_db
+def test_dec138_no_downgrade_during_the_first_3_months(approved_seller, subscribe):
+    now = timezone.now()
+    first = subscribe(
+        approved_seller, 3, starts_at=now - timedelta(days=10), ends_at=now + timedelta(days=20)
+    )
+    plans = {p.level: p for p in SubscriptionPlan.objects.all()}
+
+    lower = quote(approved_seller, plans[1], now)
+    same = quote(approved_seller, plans[3], now)
+    higher = quote(approved_seller, plans[4], now)
+
+    from apps.core.working_time import add_months
+
+    assert (lower.allowed, lower.available_from) == (False, add_months(first.starts_at, 3))
+    assert same.allowed and higher.allowed  # renouveler ou monter reste possible
+
+
+@pytest.mark.django_db
+def test_dec138_the_downgrade_opens_when_the_period_ends_after_3_months(approved_seller, subscribe):
+    """La descente prend effet à l'échéance : possible si cette échéance tombe après 3 mois."""
+    now = timezone.now()
+    subscribe(
+        approved_seller,
+        3,
+        starts_at=now - timedelta(days=95),
+        ends_at=now - timedelta(days=65),
+        status="expired",
+    )
+    subscribe(
+        approved_seller, 3, starts_at=now - timedelta(days=5), ends_at=now + timedelta(days=25)
+    )
+
+    lower = quote(approved_seller, SubscriptionPlan.objects.get(level=1), now)
+
+    assert (lower.allowed, lower.available_from) == (True, None)
+
+
+@pytest.mark.django_db
+def test_dec138_an_online_downgrade_is_refused_before_3_months(
+    approved_seller,
+    subscribe,
+    seller_client,
+    online,  # noqa: F811
+):
+    subscribe(approved_seller, 3)
+
+    response = _start(seller_client, approved_seller, level=1)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "minimum_commitment"
+    assert response.json()["error"]["details"]["available_from"]
+    assert not SubscriptionPayment.objects.exists()
+
+
+@pytest.mark.django_db
+def test_dec138_the_options_say_when_the_downgrade_opens(approved_seller, subscribe, seller_client):
+    subscribe(approved_seller, 2)
+
+    rows = {r["level"]: r for r in seller_client(approved_seller).get(OPTIONS).json()}
+
+    assert rows[1]["allowed"] is False and rows[1]["available_from"]
+    assert rows[2]["allowed"] is True and rows[2]["available_from"] is None

@@ -5222,8 +5222,18 @@ components:
           type: string
           format: date-time
           nullable: true
+        allowed:
+          type: boolean
+          description: 'DEC-138 : false si descente avant 3 mois'
+        available_from:
+          type: string
+          format: date-time
+          nullable: true
+          description: 'DEC-138 : date à partir de laquelle la descente est possible'
       required:
+      - allowed
       - amount_due_xof
+      - available_from
       - ends_at
       - kind
       - level

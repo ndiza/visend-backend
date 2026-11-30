@@ -175,6 +175,10 @@ class QuoteSerializer(serializers.Serializer):
     amount_due_xof = serializers.IntegerField()
     starts_at = serializers.DateTimeField(allow_null=True)
     ends_at = serializers.DateTimeField(allow_null=True)
+    allowed = serializers.BooleanField(help_text="DEC-138 : false si descente avant 3 mois")
+    available_from = serializers.DateTimeField(
+        allow_null=True, help_text="DEC-138 : date à partir de laquelle la descente est possible"
+    )
 
 
 class SellerSubscriptionOptionsView(APIView):

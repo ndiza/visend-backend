@@ -3,7 +3,8 @@
 - Pas d'abonnement en cours (aucun, essai, coupé) : un mois au prix plein, dès maintenant.
 - Même niveau : un mois au prix plein, à la suite de la période en cours (DEC-124).
 - Niveau inférieur : un mois au prix plein, à la suite de la période en cours (la descente
-  prend effet à l'échéance ; rien n'est remboursé).
+  prend effet à l'échéance ; rien n'est remboursé). DEC-138 : seulement une fois passés 3 mois
+  d'abonnement payé (l'essai gratuit ne compte pas).
 - Niveau supérieur : tout de suite, jusqu'à la même échéance ; on paie seulement la
   différence de prix mensuel pour le temps restant (prorata), arrondie au franc supérieur.
   Au renouvellement suivant, le vendeur paie le prix plein du nouveau niveau.
@@ -20,6 +21,8 @@ from apps.subscriptions.selectors import last_paid_subscription
 
 NEW, RENEW, UPGRADE, DOWNGRADE = "new", "renew", "upgrade", "downgrade"
 
+MIN_COMMITMENT_MONTHS = 3  # DEC-138
+
 
 @dataclass(frozen=True)
 class Quote:
@@ -29,6 +32,23 @@ class Quote:
     amount_due_xof: int
     starts_at: datetime | None  # None : dès que le paiement est confirmé
     ends_at: datetime | None  # None : un mois après le début
+    # DEC-138 : une descente avant la fin des 3 mois minimum n'est pas proposée.
+    allowed: bool = True
+    available_from: datetime | None = None
+
+
+def commitment_ends_at(seller: SellerProfile) -> datetime | None:
+    """DEC-138 : fin des 3 mois minimum, comptés depuis le premier mois payé."""
+    first = (
+        seller.subscriptions.filter(
+            status__in=[Subscription.Status.ACTIVE, Subscription.Status.EXPIRED],
+            starts_at__isnull=False,
+        )
+        .order_by("starts_at")
+        .values_list("starts_at", flat=True)
+        .first()
+    )
+    return add_months(first, MIN_COMMITMENT_MONTHS) if first else None
 
 
 def live_subscription(seller: SellerProfile, now: datetime) -> Subscription | None:
@@ -57,6 +77,8 @@ def quote(seller: SellerProfile, plan: SubscriptionPlan, now: datetime) -> Quote
     current_level = current.plan_id
     if plan.level <= current_level:
         kind = RENEW if plan.level == current_level else DOWNGRADE
+        commitment = commitment_ends_at(seller) if kind == DOWNGRADE else None
+        too_early = commitment is not None and current.ends_at < commitment
         return Quote(
             plan.level,
             kind,
@@ -64,6 +86,8 @@ def quote(seller: SellerProfile, plan: SubscriptionPlan, now: datetime) -> Quote
             plan.price_xof,
             current.ends_at,
             add_months(current.ends_at, 1),
+            allowed=not too_early,
+            available_from=commitment if too_early else None,
         )
     diff = plan.price_xof - current.plan.price_xof
     amount = upgrade_amount(diff, now, current.ends_at)
