@@ -116,6 +116,8 @@ class AdminIndicatorsSerializer(serializers.Serializer):
     today_by_status = _Row(many=True)
     awaiting_seller = _Waiting(many=True)
     low_stock_threshold = serializers.IntegerField()
+    products_total = serializers.IntegerField(help_text="Produits du catalogue (hors archivés)")
+    products_published = serializers.IntegerField()
     low_stock = _Stock(many=True)
     month = _Month()
     refusal_rates = _Refusal(many=True)
@@ -217,6 +219,8 @@ def admin_indicators() -> dict:
         ],
         "awaiting_seller": overdue,
         "low_stock_threshold": threshold,
+        "products_total": Product.objects.exclude(status=Product.Status.ARCHIVED).count(),
+        "products_published": Product.objects.filter(status=Product.Status.PUBLISHED).count(),
         # DEC-107 : stock bas = au plus le seuil réglé par l'admin.
         "low_stock": [
             {"id": p.public_id, "name": p.name, "stock_available": p.stock_available}

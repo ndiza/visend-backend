@@ -20,7 +20,8 @@ from apps.accounts.models import SellerProfile
 from apps.subscriptions.models import Subscription, SubscriptionPlan
 
 # DEC-120 : plus de délai de grâce (DEC-70 remplacée). L'état « grace » n'apparaît donc plus.
-GRACE_PERIOD = timedelta(0)
+# DEC-145 (remplace DEC-120) : 5 jours après l'échéance pour payer, puis coupure.
+GRACE_PERIOD = timedelta(days=5)
 
 TRIAL_LEVEL = 1  # DEC-119
 
@@ -85,26 +86,9 @@ def trial_used(seller: SellerProfile) -> bool:
 
 
 def _trial_access(seller: SellerProfile) -> CatalogAccess:
-    """DEC-119 : sans abonnement payé, essai au niveau 1 jusqu'à la première commande."""
-    if seller.subscriptions.filter(status__in=_PAID_STATUSES).exists():
-        return _no_access("no_subscription")
-    if trial_used(seller):
-        return _no_access("trial_used")
-    plan = SubscriptionPlan.objects.filter(level=TRIAL_LEVEL, is_active=True).first()
-    if plan is None:
-        return _no_access("no_subscription")
-    approved = seller.status == SellerProfile.Status.APPROVED
-    return CatalogAccess(
-        level=plan.level,
-        commission_below_xof=plan.commission_below_xof,
-        subscription_state="trial",
-        ends_at=None,
-        grace_until=None,
-        can_order=approved,
-        reason="ok" if approved else f"account_{seller.status}",
-        unlimited=plan.commission_below_xof is None,
-        trial_only=True,
-    )
+    """DEC-144 (remplace DEC-119) : plus d'essai gratuit. Sans abonnement payé, le vendeur
+    ne voit aucun produit et ne peut pas commander."""
+    return _no_access("no_subscription")
 
 
 def _no_access(reason: str) -> CatalogAccess:
@@ -169,11 +153,11 @@ def catalog_access_for(seller: SellerProfile, now: datetime | None = None) -> Ca
     )
 
 
-RENEWAL_REMINDER_DAYS = 2  # DEC-120 (remplace les 3 jours de DEC-71)
+RENEWAL_REMINDER_DAYS = 5  # DEC-145 (remplace les 2 jours de DEC-120)
 
 
 def renewal_reminder(access: CatalogAccess, now: datetime | None = None) -> str | None:
-    """DEC-120 : rappel 2 jours avant la coupure (« soon ») et le jour même (« today »).
+    """DEC-145 : rappel 5 jours avant l'échéance (« soon ») et le jour même (« today »).
 
     Compté en jours du calendrier local. Rien pendant la grâce ou après (autres bannières).
     """

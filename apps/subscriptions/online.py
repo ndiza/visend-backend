@@ -57,12 +57,6 @@ def start_checkout(seller: SellerProfile, level: int) -> str:
             "online_payment_unavailable", "Le paiement en ligne n'est pas encore disponible."
         )
     offer = quote(seller, plan, timezone.now())
-    if not offer.allowed:
-        raise SubscriptionError(
-            "minimum_commitment",
-            "Vous pourrez baisser de niveau après 3 mois d'abonnement.",
-            {"available_from": offer.available_from.isoformat() if offer.available_from else None},
-        )
     if offer.amount_due_xof <= 0:
         raise SubscriptionError("unknown_level", "Ce changement de niveau n'est pas possible.")
     reference = str(uuid.uuid4())

@@ -1,4 +1,4 @@
-"""Accès du vendeur selon l'abonnement et le compte (DEC-73, DEC-75, DEC-119, DEC-120, DEC-121)."""
+"""Accès du vendeur selon l'abonnement et le compte (DEC-75, DEC-80, DEC-144, DEC-145)."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -17,41 +17,20 @@ def _period(subscribe, seller, level, *, ended_days_ago, status="active"):
     )
 
 
-def test_dec119_a_new_seller_starts_a_free_trial_at_level_1(approved_seller):
+def test_dec144_without_a_subscription_nothing_is_visible_nor_orderable(
+    approved_seller, product, seller_client
+):
+    """DEC-144 : plus d'essai gratuit ; aucun produit tant qu'il n'y a pas d'abonnement."""
     access = catalog_access_for(approved_seller)
+    client = seller_client(approved_seller)
 
-    assert access.subscription_state == "trial"
-    assert (access.level, access.commission_below_xof, access.trial_only) == (1, 10_000, True)
-    assert (access.can_order, access.reason) == (True, "ok")
-
-
-def test_dec119_the_trial_ends_with_the_first_order(approved_seller, make_order):
-    make_order()
-
-    access = catalog_access_for(approved_seller)
-
-    assert access.subscription_state == "none"
-    assert access.level is None
-    assert (access.can_order, access.reason) == (False, "trial_used")
+    assert (access.subscription_state, access.level) == ("none", None)
+    assert (access.can_order, access.reason) == (False, "no_subscription")
+    assert client.get("/api/v1/seller/products").json()["count"] == 0
+    assert client.get(f"/api/v1/seller/products/{product.public_id}").status_code == 404
 
 
-def test_dec129_a_cancelled_trial_order_gives_the_trial_back(approved_seller, make_order):
-    make_order(status="cancelled")
-
-    access = catalog_access_for(approved_seller)
-
-    assert access.subscription_state == "trial"
-    assert (access.can_order, access.reason) == (True, "ok")
-
-
-def test_dec129_a_refused_trial_order_still_uses_the_trial(approved_seller, make_order):
-    # Seule l'annulation rend l'essai : un colis refusé ou retourné l'a bien utilisé.
-    make_order(status="delivery_failed")
-
-    assert catalog_access_for(approved_seller).reason == "trial_used"
-
-
-def test_dec119_no_trial_after_a_paid_subscription(approved_seller, subscribe):
+def test_an_old_finished_subscription_gives_no_access(approved_seller, subscribe):
     _period(subscribe, approved_seller, 2, ended_days_ago=40, status="expired")
 
     access = catalog_access_for(approved_seller)
@@ -89,33 +68,27 @@ def test_dec75_unapproved_seller_sees_the_catalog_but_cannot_order(seller, subsc
     assert (access.can_order, access.reason) == (False, "account_pending_review")
 
 
-def test_dec120_cut_on_the_end_date_without_grace(approved_seller, subscribe):
-    _period(subscribe, approved_seller, 3, ended_days_ago=1)
+def test_dec145_five_days_of_grace_after_the_due_date_then_cut(approved_seller, subscribe):
+    subscription = _period(subscribe, approved_seller, 3, ended_days_ago=10)
 
-    access = catalog_access_for(approved_seller)
+    during = catalog_access_for(approved_seller, subscription.ends_at + timedelta(days=4))
+    assert during.subscription_state == "grace"
+    assert (during.can_order, during.level) == (True, 3)
 
-    assert access.subscription_state == "expired"
-    assert (access.can_order, access.reason) == (False, "subscription_expired")
+    after = catalog_access_for(approved_seller, subscription.ends_at + timedelta(days=5, seconds=1))
+    assert after.subscription_state == "expired"
+    assert (after.can_order, after.reason) == (False, "subscription_expired")
 
 
-def test_dec70_dec73_after_grace_last_paid_level_is_visible_without_ordering(
-    approved_seller, subscribe
+def test_dec145_once_cut_the_seller_sees_no_product(
+    approved_seller, subscribe, product, seller_client
 ):
-    _period(subscribe, approved_seller, 3, ended_days_ago=4)
+    _period(subscribe, approved_seller, 3, ended_days_ago=6)
 
-    access = catalog_access_for(approved_seller)
+    client = seller_client(approved_seller)
 
-    assert access.subscription_state == "expired"
-    assert (access.commission_below_xof, access.unlimited) == (None, True)
-    assert (access.can_order, access.reason) == (False, "subscription_expired")
-
-
-def test_dec120_the_end_date_itself_still_allows_ordering(approved_seller, subscribe):
-    subscription = _period(subscribe, approved_seller, 1, ended_days_ago=10)
-
-    assert catalog_access_for(approved_seller, subscription.ends_at).can_order is True
-    later = subscription.ends_at + timedelta(seconds=1)
-    assert catalog_access_for(approved_seller, later).can_order is False
+    assert client.get("/api/v1/seller/products").json()["count"] == 0
+    assert client.get(f"/api/v1/seller/products/{product.public_id}").status_code == 404
 
 
 def test_dec73_the_most_recent_paid_period_sets_the_level(approved_seller, subscribe):
@@ -130,7 +103,7 @@ def test_unpaid_or_cancelled_subscriptions_are_ignored(approved_seller, subscrib
     subscribe(approved_seller, 3, status="cancelled")
 
     access = catalog_access_for(approved_seller)
-    assert (access.subscription_state, access.level) == ("trial", 1)  # DEC-119
+    assert (access.subscription_state, access.level) == ("none", None)  # DEC-144
 
 
 def test_a_period_that_has_not_started_yet_is_ignored(approved_seller, subscribe):
@@ -167,14 +140,6 @@ def test_dec83_the_upgrade_prompt_disappears_at_the_top_level(
     assert data["can_upgrade"] is expected
 
 
-def test_no_upgrade_prompt_once_the_trial_is_used(approved_seller, make_order, seller_client):
-    make_order()
-
-    data = seller_client(approved_seller).get("/api/v1/seller/access").json()
-
-    assert (data["reason"], data["can_upgrade"]) == ("trial_used", False)
-
-
 def test_dec80_a_suspended_seller_sees_no_catalog_and_cannot_order(
     approved_seller, subscribe, product, seller_client
 ):
@@ -195,14 +160,14 @@ def test_dec80_a_suspended_seller_sees_no_catalog_and_cannot_order(
 @pytest.mark.parametrize(
     ("ends_in", "expected"),
     [
-        (timedelta(days=5), None),
-        (timedelta(days=3), None),
+        (timedelta(days=7), None),
+        (timedelta(days=6), None),
+        (timedelta(days=5), "soon"),
         (timedelta(days=2), "soon"),
-        (timedelta(days=1), "soon"),
         (timedelta(hours=10), "today"),
     ],
 )
-def test_dec120_renewal_reminder_two_days_before_and_on_the_day(
+def test_dec145_renewal_reminder_five_days_before_and_on_the_day(
     approved_seller, subscribe, ends_in, expected
 ):
     # Lundi 8 h (heure de Dakar = UTC) : « today » tombe bien le même jour.
@@ -215,7 +180,7 @@ def test_dec120_renewal_reminder_two_days_before_and_on_the_day(
 
 
 def test_no_renewal_reminder_once_cut(approved_seller, subscribe, seller_client):
-    _period(subscribe, approved_seller, 2, ended_days_ago=1)
+    _period(subscribe, approved_seller, 2, ended_days_ago=6)
 
     data = seller_client(approved_seller).get("/api/v1/seller/access").json()
 

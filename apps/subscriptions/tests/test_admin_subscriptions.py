@@ -81,10 +81,10 @@ def test_extending_continues_right_after_the_current_period(admin, approved_sell
     assert catalog_access_for(approved_seller).level == 1
 
 
-def test_dec120_after_the_cut_there_is_nothing_to_extend(admin, approved_seller, subscribe):
+def test_dec145_after_the_cut_there_is_nothing_to_extend(admin, approved_seller, subscribe):
     now = timezone.now()
     subscribe(
-        approved_seller, 2, starts_at=now - timedelta(days=31), ends_at=now - timedelta(days=1)
+        approved_seller, 2, starts_at=now - timedelta(days=36), ends_at=now - timedelta(days=6)
     )
 
     response = _activate(admin, approved_seller, start="after_current")

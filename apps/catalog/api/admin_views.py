@@ -406,6 +406,7 @@ class _OverviewProduct(serializers.Serializer):
     stock_available = serializers.IntegerField()
     low_stock = serializers.BooleanField(help_text="Stock au seuil d'alerte ou en dessous")
     visible_from_level = serializers.IntegerField(allow_null=True)
+    image_url = serializers.CharField(allow_null=True, help_text="Photo principale, ou null")
 
 
 class _OverviewCategory(serializers.Serializer):
@@ -433,7 +434,15 @@ class AdminCatalogOverviewView(APIView):
         )
         groups: dict = {c.pk: {"category": c, "products": []} for c in categories}
         groups[None] = {"category": None, "products": []}
-        for product in Product.objects.exclude(status=Product.Status.ARCHIVED).order_by("name"):
+        products = (
+            Product.objects.exclude(status=Product.Status.ARCHIVED)
+            .prefetch_related("media")
+            .order_by("name")
+        )
+        for product in products:
+            image = next(
+                (m for m in product.media.all() if m.kind == ProductMedia.Kind.IMAGE), None
+            )
             groups[product.category_id]["products"].append(
                 {
                     "id": product.public_id,
@@ -442,6 +451,12 @@ class AdminCatalogOverviewView(APIView):
                     "stock_available": product.stock_available,
                     "low_stock": product.stock_available <= threshold,
                     "visible_from_level": level_for_commission(product.commission_xof, plans),
+                    "image_url": reverse(
+                        "v1:admin-product-media-file",
+                        kwargs={"public_id": product.public_id, "media_id": image.public_id},
+                    )
+                    if image
+                    else None,
                 }
             )
         rows = []

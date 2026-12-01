@@ -188,15 +188,15 @@ def test_seller_mix_and_open_disputes_for_the_dashboard(admin, make_seller, subs
         s.save()
         return s
 
-    approved()  # essai gratuit
+    approved()  # sans abonnement (DEC-144 : plus d'essai gratuit)
     subscribe(approved(), 2)
     subscribe(approved(), 2)
     with_order = approved()
-    order = make_order(seller=with_order)  # essai utilisé, sans abonnement
+    order = make_order(seller=with_order)  # sans abonnement
     Dispute.objects.create(order=order, seller=with_order, reason="other", message="?")
 
     mix = admin.get("/api/v1/admin/indicators").json()["seller_mix"]
     dashboard = admin.get("/api/v1/admin/dashboard").json()
 
-    assert {row["key"]: row["count"] for row in mix} == {"trial": 1, "level_2": 2, "none": 1}
+    assert {row["key"]: row["count"] for row in mix} == {"level_2": 2, "none": 2}
     assert dashboard["disputes_open"] == 1

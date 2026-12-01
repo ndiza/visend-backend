@@ -108,23 +108,6 @@ def test_br_cat_04_without_paid_subscription_nothing_is_visible(
     assert client.get(f"/api/v1/seller/products/{product.public_id}").status_code == 404
 
 
-def test_dec119_the_trial_shows_the_level_1_catalogue(boundary_products, seller, seller_client):
-    response = seller_client(seller).get("/api/v1/seller/products?page_size=100")
-
-    level_1 = {str(boundary_products[c].public_id) for c in (3_000, 5_000, 9_999)}
-    assert _listed_ids(response) == level_1
-
-
-def test_dec137_the_trial_shows_only_products_ticked_by_the_admin(seller, seller_client):
-    """Pendant l'essai, un produit non coché reste caché, même dans le niveau 1."""
-    ticked = _product(5_000, name="Coché")
-    hidden = _product(5_000, name="Non coché", visible_in_trial=False)
-    client = seller_client(seller)
-
-    assert _listed_ids(client.get("/api/v1/seller/products")) == {str(ticked.public_id)}
-    assert client.get(f"/api/v1/seller/products/{hidden.public_id}").status_code == 404
-
-
 def test_dec137_a_paid_level_shows_products_not_ticked_for_the_trial(
     client_at_level,
 ):

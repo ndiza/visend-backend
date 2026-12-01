@@ -20,7 +20,8 @@ from apps.subscriptions.selectors import catalog_access_for
 
 def visible_products_for(seller: SellerProfile, now: datetime | None = None) -> QuerySet[Product]:
     access = catalog_access_for(seller, now)
-    if access.level is None:
+    # DEC-144 : aucun produit sans abonnement ; DEC-145 : rien non plus une fois coupé.
+    if access.level is None or access.subscription_state == "expired":
         return Product.objects.none()
     products = Product.objects.filter(status=Product.Status.PUBLISHED)
     if access.trial_only:

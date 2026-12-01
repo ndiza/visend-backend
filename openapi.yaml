@@ -3713,6 +3713,11 @@ components:
             $ref: '#/components/schemas/_Waiting'
         low_stock_threshold:
           type: integer
+        products_total:
+          type: integer
+          description: Produits du catalogue (hors archivés)
+        products_published:
+          type: integer
         low_stock:
           type: array
           items:
@@ -3736,6 +3741,8 @@ components:
       - low_stock
       - low_stock_threshold
       - month
+      - products_published
+      - products_total
       - refusal_rates
       - seller_mix
       - subscriptions_expiring
@@ -6598,8 +6605,13 @@ components:
         visible_from_level:
           type: integer
           nullable: true
+        image_url:
+          type: string
+          nullable: true
+          description: Photo principale, ou null
       required:
       - id
+      - image_url
       - low_stock
       - name
       - status

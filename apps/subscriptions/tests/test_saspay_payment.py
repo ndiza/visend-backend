@@ -127,7 +127,7 @@ def test_dec133_a_webhook_alone_never_activates_an_unpaid_session(
     assert _signed(_event()).status_code == 200
 
     assert SubscriptionPayment.objects.get().status == "pending"
-    assert catalog_access_for(approved_seller).subscription_state == "trial"
+    assert catalog_access_for(approved_seller).subscription_state == "none"
 
 
 @pytest.mark.django_db

@@ -179,13 +179,13 @@ def test_dec75_dec80_accounts_that_cannot_order(client, watch, dakar, change, re
     assert Order.objects.count() == 0
 
 
-def test_dec70_after_the_grace_period_ordering_is_blocked(client, watch, dakar):
+def test_dec145_after_the_5_day_grace_ordering_is_blocked(client, watch, dakar):
     from datetime import timedelta
 
     from django.utils import timezone
 
     subscription = client.seller.subscriptions.get()
-    subscription.ends_at = timezone.now() - timedelta(days=4)
+    subscription.ends_at = timezone.now() - timedelta(days=6)
     subscription.starts_at = subscription.ends_at - timedelta(days=30)
     subscription.save()
 
@@ -247,73 +247,3 @@ def test_dec110_the_confirmation_date_is_recorded(client, watch, dakar):
     order = Order.objects.get(public_id=body["id"])
     assert order.client_confirmed_at is not None
     assert body["client_confirmed_at"] is not None
-
-
-def test_dec119_a_trial_seller_places_one_order_then_must_subscribe(
-    make_seller, seller_client, watch, dakar, admin_user
-):
-    """Essai gratuit : une vente (commission versée comme d'habitude), puis abonnement requis."""
-    from django.utils import timezone
-
-    seller = make_seller()
-    seller.status = SellerProfile.Status.APPROVED
-    seller.reviewed_by, seller.reviewed_at = admin_user, timezone.now()
-    seller.save()
-    client = seller_client(seller)
-    watch.commission_xof = 4_000  # niveau 1 : commission < 10 000
-    watch.visible_in_trial = True  # DEC-137
-    watch.save()
-
-    first = client.post(URL, _payload(dakar, (watch, 1)), format="json")
-    second = client.post(URL, _payload(dakar, (watch, 1)), format="json")
-
-    assert first.status_code == 201
-    assert first.json()["totals"]["expected_commission_xof"] == 4_000
-    assert second.status_code == 403
-    assert second.json()["error"]["details"] == {"reason": "trial_used"}
-    assert Order.objects.filter(seller=seller).count() == 1
-
-
-def test_dec129_after_cancelling_the_trial_order_the_seller_can_order_again(
-    make_seller, seller_client, watch, dakar, admin_user
-):
-    from django.utils import timezone
-
-    seller = make_seller()
-    seller.status = SellerProfile.Status.APPROVED
-    seller.reviewed_by, seller.reviewed_at = admin_user, timezone.now()
-    seller.save()
-    client = seller_client(seller)
-    watch.commission_xof = 4_000
-    watch.visible_in_trial = True
-    watch.save()
-
-    first = client.post(URL, _payload(dakar, (watch, 1)), format="json")
-    cancel = client.post(f"{URL}/{first.json()['id']}/cancel")
-    second = client.post(URL, _payload(dakar, (watch, 1)), format="json")
-    third = client.post(URL, _payload(dakar, (watch, 1)), format="json")
-
-    assert (first.status_code, cancel.status_code) == (201, 200)
-    assert second.status_code == 201  # l'essai est rendu après l'annulation
-    assert third.status_code == 403  # puis consommé par la nouvelle commande
-    assert third.json()["error"]["details"] == {"reason": "trial_used"}
-
-
-def test_dec137_a_trial_seller_cannot_order_a_product_not_ticked_for_the_trial(
-    make_seller, seller_client, watch, dakar, admin_user
-):
-    from django.utils import timezone
-
-    seller = make_seller()
-    seller.status = SellerProfile.Status.APPROVED
-    seller.reviewed_by, seller.reviewed_at = admin_user, timezone.now()
-    seller.save()
-    watch.commission_xof = 4_000
-    watch.visible_in_trial = False
-    watch.save()
-
-    response = seller_client(seller).post(URL, _payload(dakar, (watch, 1)), format="json")
-
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "unknown_product"
-    assert Order.objects.filter(seller=seller).count() == 0
