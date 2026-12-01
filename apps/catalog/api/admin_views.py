@@ -397,3 +397,65 @@ class AdminCategoryViewSet(
         return Category.objects.annotate(product_count=Count("products")).order_by(
             "position", "name"
         )
+
+
+class _OverviewProduct(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    status = serializers.CharField()
+    stock_available = serializers.IntegerField()
+    low_stock = serializers.BooleanField(help_text="Stock au seuil d'alerte ou en dessous")
+    visible_from_level = serializers.IntegerField(allow_null=True)
+
+
+class _OverviewCategory(serializers.Serializer):
+    category = AdminCategorySerializer(allow_null=True, help_text="null : « Autres »")
+    published_count = serializers.IntegerField()
+    total_count = serializers.IntegerField()
+    stock_total = serializers.IntegerField(help_text="Exemplaires en stock (produits publiés)")
+    products = _OverviewProduct(many=True)
+
+
+class AdminCatalogOverviewView(APIView):
+    """Produits par catégorie : nombre de produits publiés, et pour chaque produit son stock et
+    le plus petit niveau qui le voit (DEC-136). Lecture seule."""
+
+    permission_classes = [IsAdminRole]
+
+    @extend_schema(responses=_OverviewCategory(many=True))
+    def get(self, request):
+        from apps.subscriptions.models import SubscriptionPlan
+
+        threshold = CatalogSettings.current().low_stock_threshold
+        plans = list(SubscriptionPlan.objects.filter(is_active=True))
+        categories = list(
+            Category.objects.annotate(product_count=Count("products")).order_by("position", "name")
+        )
+        groups: dict = {c.pk: {"category": c, "products": []} for c in categories}
+        groups[None] = {"category": None, "products": []}
+        for product in Product.objects.exclude(status=Product.Status.ARCHIVED).order_by("name"):
+            groups[product.category_id]["products"].append(
+                {
+                    "id": product.public_id,
+                    "name": product.name,
+                    "status": product.status,
+                    "stock_available": product.stock_available,
+                    "low_stock": product.stock_available <= threshold,
+                    "visible_from_level": level_for_commission(product.commission_xof, plans),
+                }
+            )
+        rows = []
+        for group in list(groups.values()):
+            products = group["products"]
+            if group["category"] is None and not products:
+                continue
+            published = [p for p in products if p["status"] == Product.Status.PUBLISHED]
+            rows.append(
+                {
+                    **group,
+                    "published_count": len(published),
+                    "total_count": len(products),
+                    "stock_total": sum(p["stock_available"] for p in published),
+                }
+            )
+        return Response(_OverviewCategory(rows, many=True).data)

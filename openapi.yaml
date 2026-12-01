@@ -3,6 +3,25 @@ info:
   title: Access Digital Groupe API
   version: 0.1.0
 paths:
+  /api/v1/admin/catalog/overview:
+    get:
+      operationId: v1_admin_catalog_overview_list
+      description: |-
+        Produits par catégorie : nombre de produits publiés, et pour chaque produit son stock et
+        le plus petit niveau qui le voit (DEC-136). Lecture seule.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/_OverviewCategory'
+          description: ''
   /api/v1/admin/categories:
     get:
       operationId: v1_admin_categories_list
@@ -257,6 +276,82 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedCommissionList'
           description: ''
+  /api/v1/admin/conversations:
+    get:
+      operationId: v1_admin_conversations_list
+      description: Toutes les discussions, la plus récente en haut, avec le nombre
+        de messages non lus.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ConversationRow'
+          description: ''
+  /api/v1/admin/conversations/{public_id}/messages:
+    get:
+      operationId: v1_admin_conversations_messages_list
+      description: Une discussion vue par l'admin ; il répond au vendeur. Lire marque
+        ses messages lus.
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Message'
+          description: ''
+    post:
+      operationId: v1_admin_conversations_messages_create
+      description: Une discussion vue par l'admin ; il répond au vendeur. Lire marque
+        ses messages lus.
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Send'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Send'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Send'
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+          description: ''
   /api/v1/admin/dashboard:
     get:
       operationId: v1_admin_dashboard_retrieve
@@ -438,6 +533,20 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/GlobalJournalEntry'
+          description: ''
+  /api/v1/admin/messages/unread:
+    get:
+      operationId: v1_admin_messages_unread_retrieve
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnreadMessages'
           description: ''
   /api/v1/admin/orders:
     get:
@@ -2542,6 +2651,31 @@ paths:
               schema:
                 $ref: '#/components/schemas/Me'
           description: ''
+  /api/v1/messages/{public_id}/file:
+    get:
+      operationId: v1_messages_file_retrieve
+      description: |-
+        Pièce jointe : visible par le vendeur de la discussion ou par l'admin, jamais par un
+        autre vendeur (réponse « introuvable »).
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+          description: ''
   /api/v1/public/home:
     get:
       operationId: v1_public_home_retrieve
@@ -2765,6 +2899,64 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SellerIndicators'
+          description: ''
+  /api/v1/seller/messages:
+    get:
+      operationId: v1_seller_messages_list
+      description: La discussion du vendeur avec l'équipe ADG. Lire marque les réponses
+        de l'admin lues.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Message'
+          description: ''
+    post:
+      operationId: v1_seller_messages_create
+      description: La discussion du vendeur avec l'équipe ADG. Lire marque les réponses
+        de l'admin lues.
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Send'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Send'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Send'
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+          description: ''
+  /api/v1/seller/messages/unread:
+    get:
+      operationId: v1_seller_messages_unread_retrieve
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnreadMessages'
           description: ''
   /api/v1/seller/notifications:
     get:
@@ -4286,6 +4478,33 @@ components:
       - amount_xof
       - orders
       - start
+    ConversationRow:
+      type: object
+      properties:
+        seller_id:
+          type: string
+          format: uuid
+        seller_name:
+          type: string
+        seller_phone:
+          type: string
+        last_text:
+          type: string
+        last_sender:
+          type: string
+        last_at:
+          type: string
+          format: date-time
+        unread:
+          type: integer
+      required:
+      - last_at
+      - last_sender
+      - last_text
+      - seller_id
+      - seller_name
+      - seller_phone
+      - unread
     CustomerInput:
       type: object
       description: 'Client final (DEC-67) : 5 champs obligatoires, 3 facultatifs.'
@@ -4573,6 +4792,41 @@ components:
       description: |-
         * `image` - Image
         * `video` - Vidéo
+    Message:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        sender:
+          $ref: '#/components/schemas/SenderEnum'
+        text:
+          type: string
+        attachment:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
+        order:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        read_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - attachment
+      - created_at
+      - id
+      - order
+      - sender
     MethodEnum:
       enum:
       - wave
@@ -5559,7 +5813,26 @@ components:
         subscription_days_left:
           type: integer
           nullable: true
+        sales_this_month_xof:
+          type: integer
+          description: Produits des commandes du mois (hors annulées), quantités gardées
+            si livrées
+        commission_this_month_xof:
+          type: integer
+          description: Commission estimée de ces mêmes commandes (bénéfice estimé
+            du vendeur)
+        orders_trend_percent:
+          type: integer
+          nullable: true
+        sales_trend_percent:
+          type: integer
+          nullable: true
+        commission_trend_percent:
+          type: integer
+          nullable: true
       required:
+      - commission_this_month_xof
+      - commission_trend_percent
       - delivery_success_percent
       - last_30_days_attempted
       - last_30_days_delivered
@@ -5567,6 +5840,9 @@ components:
       - orders_attempted
       - orders_delivered
       - orders_this_month
+      - orders_trend_percent
+      - sales_this_month_xof
+      - sales_trend_percent
       - subscription_days_left
     SellerMedia:
       type: object
@@ -5918,6 +6194,28 @@ components:
       - level
       - title
       - url
+    Send:
+      type: object
+      properties:
+        text:
+          type: string
+          maxLength: 4000
+        file:
+          type: string
+          format: uri
+          nullable: true
+        order_id:
+          type: string
+          format: uuid
+          nullable: true
+    SenderEnum:
+      enum:
+      - seller
+      - admin
+      type: string
+      description: |-
+        * `seller` - Vendeur
+        * `admin` - Équipe ADG
     Signup:
       type: object
       properties:
@@ -6144,6 +6442,13 @@ components:
           maxLength: 150
       required:
       - to_status
+    UnreadMessages:
+      type: object
+      properties:
+        unread:
+          type: integer
+      required:
+      - unread
     VerificationDocuments:
       type: object
       properties:
@@ -6250,6 +6555,56 @@ components:
       - sales_xof
       - subscriptions_xof
       - transport_xof
+    _OverviewCategory:
+      type: object
+      properties:
+        category:
+          allOf:
+          - $ref: '#/components/schemas/AdminCategory'
+          nullable: true
+          description: 'null : « Autres »'
+        published_count:
+          type: integer
+        total_count:
+          type: integer
+        stock_total:
+          type: integer
+          description: Exemplaires en stock (produits publiés)
+        products:
+          type: array
+          items:
+            $ref: '#/components/schemas/_OverviewProduct'
+      required:
+      - category
+      - products
+      - published_count
+      - stock_total
+      - total_count
+    _OverviewProduct:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        status:
+          type: string
+        stock_available:
+          type: integer
+        low_stock:
+          type: boolean
+          description: Stock au seuil d'alerte ou en dessous
+        visible_from_level:
+          type: integer
+          nullable: true
+      required:
+      - id
+      - low_stock
+      - name
+      - status
+      - stock_available
+      - visible_from_level
     _Plan:
       type: object
       properties:

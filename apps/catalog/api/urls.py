@@ -2,6 +2,7 @@ from django.urls import path
 from rest_framework.routers import SimpleRouter
 
 from apps.catalog.api.admin_views import (
+    AdminCatalogOverviewView,
     AdminCatalogSettingsView,
     AdminCategoryViewSet,
     AdminMediaView,
@@ -33,6 +34,9 @@ urlpatterns = [
     ),
     path(
         "admin/settings/catalog", AdminCatalogSettingsView.as_view(), name="admin-catalog-settings"
+    ),
+    path(
+        "admin/catalog/overview", AdminCatalogOverviewView.as_view(), name="admin-catalog-overview"
     ),
     *router.urls,
     path(

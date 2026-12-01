@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     "apps.orders",
     "apps.commissions",
     "apps.integrations",
+    "apps.messaging",
 ]
 
 MIDDLEWARE = [

@@ -11,6 +11,14 @@ from apps.commissions.api.urls import urlpatterns as commission_urls
 from apps.core.views import healthz
 from apps.logistics.api.admin_views import AdminCityViewSet, AdminZoneViewSet
 from apps.logistics.api.views import SellerDeliveryCityListView
+from apps.messaging.api.views import (
+    AdminConversationsView,
+    AdminConversationView,
+    AdminUnreadView,
+    MessageFileView,
+    SellerMessagesView,
+    SellerUnreadView,
+)
 from apps.orders.api.urls import urlpatterns as order_urls
 from apps.subscriptions.api.admin_views import (
     AdminPlansView,
@@ -63,6 +71,16 @@ api_v1: list = [
     ),
     path("admin/plans", AdminPlansView.as_view(), name="admin-plans"),
     path("admin/subscriptions", AdminSubscriptionListView.as_view(), name="admin-subscriptions"),
+    path("seller/messages", SellerMessagesView.as_view(), name="seller-messages"),
+    path("seller/messages/unread", SellerUnreadView.as_view(), name="seller-messages-unread"),
+    path("admin/conversations", AdminConversationsView.as_view(), name="admin-conversations"),
+    path(
+        "admin/conversations/<uuid:public_id>/messages",
+        AdminConversationView.as_view(),
+        name="admin-conversation",
+    ),
+    path("admin/messages/unread", AdminUnreadView.as_view(), name="admin-messages-unread"),
+    path("messages/<uuid:public_id>/file", MessageFileView.as_view(), name="message-file"),
     path("seller/training-links", SellerTrainingLinksView.as_view(), name="seller-training-links"),
     path("admin/journal", AdminJournalView.as_view(), name="admin-journal"),
     path(
