@@ -114,7 +114,46 @@ def test_seller_indicators_count_only_their_own_orders(
         "last_30_days_delivered": 2,
         "last_30_days_success_percent": 67,
         "subscription_days_left": 10,
+        "sales_this_month_xof": 0,
+        "commission_this_month_xof": 0,
+        "orders_trend_percent": None,
+        "sales_trend_percent": None,
+        "commission_trend_percent": None,
     }
+
+
+def test_month_sales_estimated_profit_and_trend_vs_last_month(
+    make_order, product, seller, seller_client
+):
+    from apps.orders.models import Order, OrderItem
+
+    def order_with(quantity, *, kept=None, status=None, last_month=False):
+        order = make_order()
+        OrderItem.objects.create(
+            order=order,
+            product=product,
+            quantity=quantity,
+            quantity_kept=kept,
+            unit_price_xof=15_000,
+            unit_commission_xof=3_000,
+        )
+        if status:
+            Order.objects.filter(pk=order.pk).update(status=status)
+        if last_month:
+            first = timezone.localtime().replace(day=1)
+            Order.objects.filter(pk=order.pk).update(created_at=first - timedelta(days=3))
+
+    order_with(2)  # 30 000 F de ventes, 6 000 F de commission
+    order_with(3, kept=1)  # livrée en partie : seule la quantité gardée compte
+    order_with(5, status="cancelled")  # annulée : ne compte pas
+    order_with(2, last_month=True)  # mois dernier : 1 commande, 30 000 F
+
+    body = seller_client(seller).get("/api/v1/seller/indicators").json()
+
+    assert (body["sales_this_month_xof"], body["commission_this_month_xof"]) == (45_000, 9_000)
+    assert body["orders_trend_percent"] == 100  # 2 commandes contre 1
+    assert body["sales_trend_percent"] == 50  # 45 000 contre 30 000
+    assert body["commission_trend_percent"] == 50
 
 
 def test_sellers_cannot_read_admin_indicators(seller, seller_client):
