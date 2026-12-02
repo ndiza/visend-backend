@@ -71,3 +71,18 @@ class Message(PublicIdModel, TimeStampedModel):
         indexes = [
             models.Index(fields=["conversation", "sender", "read_at"], name="message_unread_idx")
         ]
+
+
+class Announcement(TimeStampedModel):
+    """« Communiqués ADG » (DEC-150) : message court écrit par l'admin, lu par tous les vendeurs
+    sur leur accueil. L'admin peut le retirer (masqué) ou le supprimer."""
+
+    title = models.CharField(max_length=120)
+    body = models.TextField(max_length=2000)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return self.title

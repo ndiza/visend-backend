@@ -11,6 +11,10 @@ from apps.commissions.api.urls import urlpatterns as commission_urls
 from apps.core.views import healthz
 from apps.logistics.api.admin_views import AdminCityViewSet, AdminZoneViewSet
 from apps.logistics.api.views import SellerDeliveryCityListView
+from apps.messaging.api.announcements import (
+    AdminAnnouncementViewSet,
+    SellerAnnouncementsView,
+)
 from apps.messaging.api.views import (
     AdminConversationsView,
     AdminConversationView,
@@ -38,6 +42,7 @@ from apps.subscriptions.api.views import (
 )
 
 city_router = SimpleRouter(trailing_slash=False, use_regex_path=False)
+city_router.register("admin/announcements", AdminAnnouncementViewSet, basename="admin-announcement")
 city_router.register("admin/cities", AdminCityViewSet, basename="admin-city")
 city_router.register("admin/delivery-zones", AdminZoneViewSet, basename="admin-delivery-zone")
 city_router.register(
@@ -71,6 +76,7 @@ api_v1: list = [
     ),
     path("admin/plans", AdminPlansView.as_view(), name="admin-plans"),
     path("admin/subscriptions", AdminSubscriptionListView.as_view(), name="admin-subscriptions"),
+    path("seller/announcements", SellerAnnouncementsView.as_view(), name="seller-announcements"),
     path("seller/messages", SellerMessagesView.as_view(), name="seller-messages"),
     path("seller/messages/unread", SellerUnreadView.as_view(), name="seller-messages-unread"),
     path("admin/conversations", AdminConversationsView.as_view(), name="admin-conversations"),

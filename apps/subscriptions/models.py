@@ -134,3 +134,26 @@ class TrainingLink(TimeStampedModel):
 
     def __str__(self):
         return self.title
+
+
+class RenewalReminderEmail(TimeStampedModel):
+    """Trace des e-mails de rappel d'échéance (DEC-145, DEC-149) : un seul envoi par vendeur,
+    par échéance et par sorte (« soon » = 5 jours avant, « today » = le jour même)."""
+
+    class Kind(models.TextChoices):
+        SOON = "soon", "5 jours avant"
+        TODAY = "today", "Le jour même"
+
+    seller = models.ForeignKey(
+        SellerProfile, on_delete=models.CASCADE, related_name="renewal_reminder_emails"
+    )
+    due_date = models.DateField()
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    sent = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["seller", "due_date", "kind"], name="renewal_reminder_email_once"
+            ),
+        ]
