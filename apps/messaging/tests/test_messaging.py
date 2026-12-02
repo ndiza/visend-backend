@@ -111,5 +111,10 @@ def test_a_seller_can_attach_only_its_own_order(seller, make_seller, make_order,
     ok = client.post(SELLER, {"text": "À propos", "order_id": str(mine.public_id)}, format="json")
     ko = client.post(SELLER, {"text": "Et ça", "order_id": str(theirs.public_id)}, format="json")
 
-    assert ok.json()["order"] == {"id": str(mine.public_id), "code": mine.code}
+    assert ok.json()["order"] == {
+        "id": str(mine.public_id),
+        "code": mine.code,
+        "customer_name": mine.customer_name,
+        "created_at": mine.created_at.isoformat(),
+    }
     assert ko.json()["error"]["code"] == "unknown_order"

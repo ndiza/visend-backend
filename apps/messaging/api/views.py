@@ -48,7 +48,13 @@ class MessageSerializer(serializers.ModelSerializer):
     def get_order(self, message) -> dict | None:
         if message.order is None:
             return None
-        return {"id": str(message.order.public_id), "code": message.order.code}
+        # Le nom du client et la date aident le vendeur à reconnaître la commande jointe.
+        return {
+            "id": str(message.order.public_id),
+            "code": message.order.code,
+            "customer_name": message.order.customer_name,
+            "created_at": message.order.created_at.isoformat(),
+        }
 
 
 class SendSerializer(serializers.Serializer):
