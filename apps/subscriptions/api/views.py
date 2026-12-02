@@ -207,12 +207,16 @@ class SaspayWebhookView(APIView):
         from apps.subscriptions.online import handle_saspay_webhook
 
         raw = request.body
-        if not saspay.webhook_is_authentic(request.headers, raw):
-            return Response(status=403)
         try:
             payload = json.loads(raw or b"{}")
         except ValueError:
+            payload = None
+        if isinstance(payload, dict) and payload.get("event") == "webhook.test":
+            # Message de test envoyé par SasPay à la création du webhook : il exige une réponse
+            # 2xx. Aucun effet (rien n'est lu ni écrit), qu'il soit signé ou non.
             return Response(status=200)
+        if not saspay.webhook_is_authentic(request.headers, raw):
+            return Response(status=403)
         if isinstance(payload, dict):
             handle_saspay_webhook(payload)
         return Response(status=200)

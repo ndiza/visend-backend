@@ -199,3 +199,18 @@ def test_dec133_without_saspay_keys_online_payment_is_off(approved_seller, selle
 
     assert access["online_payment"] is False
     assert response.status_code == 503
+
+
+@pytest.mark.django_db
+def test_dec133_the_saspay_test_ping_gets_200_without_any_effect(
+    approved_seller, seller_client, gateway
+):
+    seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+    gateway["sessions"]["sess-1"] = {"status": "PAID", "transaction_status": "SUCCESS"}
+
+    response = APIClient().post(
+        WEBHOOK, {"event": "webhook.test", "data": {}}, format="json"
+    )  # non signé, comme à la création du webhook
+
+    assert response.status_code == 200
+    assert SubscriptionPayment.objects.get().status == "pending"  # rien n'a été activé
