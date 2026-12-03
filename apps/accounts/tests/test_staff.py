@@ -160,39 +160,37 @@ def test_the_employee_sees_no_money_in_the_work_counters(staff, admin):
     assert "orders_to_confirm" in mine
 
 
-def test_the_employee_never_sees_the_purchase_price(staff, admin, product):
+def test_the_employee_creates_a_product_with_its_prices(staff):
+    response = staff.post(
+        "/api/v1/admin/products",
+        {
+            "name": "Lampe",
+            "description": "Rechargeable",
+            "price_xof": 9_000,
+            "commission_xof": 2_000,
+            "purchase_price_xof": 5_000,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 201, response.content
+    assert response.json()["purchase_price_xof"] == 5_000  # il voit les prix de ses produits
+    event = AuditEvent.objects.get(action="product.created")
+    assert event.actor.role == "staff"
+
+
+def test_the_employee_changes_a_product_price(staff, product):
     product.purchase_price_xof = 9_000
     product.save()
 
-    mine = staff.get(f"/api/v1/admin/products/{product.public_id}").json()
-    assert "purchase_price_xof" not in mine
-    assert all(
-        "purchase_price_xof" not in p for p in staff.get("/api/v1/admin/products").json()["results"]
-    )
-    assert (
-        admin.get(f"/api/v1/admin/products/{product.public_id}").json()["purchase_price_xof"]
-        == 9_000
+    response = staff.patch(
+        f"/api/v1/admin/products/{product.public_id}", {"price_xof": 16_000}, format="json"
     )
 
-
-def test_the_employee_edits_a_product_text_but_no_amount(staff, product):
-    product.purchase_price_xof = 9_000
-    product.save()
-    url = f"/api/v1/admin/products/{product.public_id}"
-
-    assert staff.patch(url, {"description": "Bracelet noir"}, format="json").status_code == 200
+    assert response.status_code == 200
     product.refresh_from_db()
-    assert product.description == "Bracelet noir"
-
-    for field, value in (("price_xof", 1), ("commission_xof", 1), ("purchase_price_xof", 1)):
-        refused = staff.patch(url, {field: value}, format="json")
-        assert refused.status_code == 400, field
-    product.refresh_from_db()
-    assert (product.price_xof, product.commission_xof, product.purchase_price_xof) == (
-        15_000,
-        3_000,
-        9_000,
-    )
+    assert product.price_xof == 16_000
+    assert AuditEvent.objects.filter(action="product.updated").exists()  # tracé (DEC-97)
 
 
 def test_the_employee_records_stock(staff, product):
@@ -256,19 +254,6 @@ def test_the_employee_cannot_confirm_or_give_back_money(staff, make_order, actio
     )
 
 
-def test_the_employee_cannot_create_or_delete_a_product(staff, product):
-    created = staff.post(
-        "/api/v1/admin/products",
-        {
-            "name": "X",
-            "description": "Y",
-            "price_xof": 1,
-            "commission_xof": 1,
-            "purchase_price_xof": 1,
-        },
-        format="json",
-    )
-    assert created.status_code == 403
+def test_the_employee_cannot_delete_a_product_nor_edit_categories(staff, product):
     assert staff.delete(f"/api/v1/admin/products/{product.public_id}").status_code == 403
-    assert staff.get(f"/api/v1/admin/products/{product.public_id}/journal").status_code == 403
     assert staff.post("/api/v1/admin/categories", {"name": "Z"}, format="json").status_code == 403

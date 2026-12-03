@@ -23,7 +23,7 @@ from apps.audit.selectors import journal_for
 from apps.audit.services import record
 from apps.catalog.models import CatalogSettings, Category, Product, ProductMedia
 from apps.core.exceptions import error_response
-from apps.core.permissions import IsAdminRole, IsTeam, is_staff_member
+from apps.core.permissions import IsAdminRole, IsTeam
 from apps.inventory.models import StockMovement
 from apps.inventory.services import StockError, adjust_stock
 from apps.subscriptions.selectors import level_for_commission
@@ -62,17 +62,6 @@ class AdminMediaSerializer(serializers.ModelSerializer):
             return None
 
 
-# DEC-156 : un employé ne voit pas le prix d'achat et ne change aucun montant.
-STAFF_HIDDEN = ("purchase_price_xof",)
-STAFF_LOCKED = (
-    "price_xof",
-    "commission_xof",
-    "purchase_price_xof",
-    "in_public_preview",
-    "visible_in_trial",
-)
-
-
 class AdminProductSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(source="public_id", read_only=True)
     media = AdminMediaSerializer(many=True, read_only=True)
@@ -89,24 +78,7 @@ class AdminProductSerializer(serializers.ModelSerializer):
         required=False,
     )
 
-    def _staff(self) -> bool:
-        request = self.context.get("request")
-        return bool(request and is_staff_member(request.user))
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        if self._staff():
-            for field in STAFF_HIDDEN:
-                data.pop(field, None)
-        return data
-
     def validate(self, attrs):
-        if self._staff():
-            locked = [f for f in STAFF_LOCKED if f in attrs]
-            if locked:
-                raise serializers.ValidationError(
-                    {f: "Réservé à l'administrateur." for f in locked}
-                )
         price = attrs.get("purchase_price_xof", getattr(self.instance, "purchase_price_xof", None))
         if price is None:
             raise serializers.ValidationError(
@@ -192,8 +164,8 @@ class AdminProductViewSet(
     serializer_class = AdminProductSerializer
 
     def get_permissions(self):
-        # DEC-156 : créer, supprimer un produit et lire son journal (prix) : admin seulement.
-        if self.action in ("create", "destroy", "journal"):
+        # DEC-156 : l'employé crée et modifie les produits, prix compris ; supprimer reste admin.
+        if self.action == "destroy":
             return [IsAdminRole()]
         return super().get_permissions()
 
