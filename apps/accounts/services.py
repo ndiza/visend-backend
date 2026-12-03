@@ -27,6 +27,7 @@ from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
 from apps.accounts.models import PhoneVerification, SellerProfile
+from apps.audit.services import record
 from apps.integrations.email import send_action_email
 from apps.integrations.sms import get_sms_sender
 
@@ -405,3 +406,60 @@ def reactivate_seller(seller: SellerProfile, admin) -> SellerProfile:
         note="",
         action="seller.reactivated",
     )
+
+
+# --- Employés (DEC-153) : comptes créés par l'admin, sans inscription publique
+
+
+def send_staff_invitation(user) -> bool:
+    """Lien pour que l'employé choisisse lui-même son mot de passe : l'admin ne le connaît
+    jamais. Renvoie False si l'e-mail n'est pas parti (l'admin peut renvoyer le lien)."""
+    uid = urlsafe_base64_encode(force_bytes(user.pk))
+    token = default_token_generator.make_token(user)
+    link = f"{settings.FRONTEND_URL}/mot-de-passe/nouveau?uid={uid}&jeton={token}"
+    return send_action_email(
+        to=user.email,
+        subject="Votre accès employé Access Digital Groupe",
+        greeting=f"Bonjour {user.first_name},".replace(" ,", ","),
+        intro=(
+            "L'équipe Access Digital Groupe vous a créé un accès employé. "
+            "Choisissez votre mot de passe en ouvrant ce lien :"
+        ),
+        action_label="Choisir mon mot de passe",
+        link=link,
+        outro="Vous vous connecterez ensuite avec cette adresse e-mail sur la page Connexion.",
+    )
+
+
+def create_staff(*, admin, full_name: str, email: str):
+    """Crée un compte employé actif, sans mot de passe utilisable tant qu'il n'en a pas choisi."""
+    User = get_user_model()
+    email = email.strip().lower()
+    if User.objects.filter(email__iexact=email).exists():
+        raise AccountError("email_taken", "Un compte existe déjà avec cette adresse e-mail.")
+    user = User(
+        username=f"employe-{email}"[:150],
+        email=email,
+        first_name=" ".join(full_name.split())[:150],
+        role=User.Role.STAFF,
+        is_active=True,
+    )
+    user.set_unusable_password()
+    user.save()
+    record(admin, "staff.created", user, after={"full_name": user.first_name, "email": email})
+    return user
+
+
+def set_staff_active(*, admin, user, active: bool):
+    if user.is_active == active:
+        return user
+    user.is_active = active
+    user.save(update_fields=["is_active"])
+    record(
+        admin,
+        "staff.reactivated" if active else "staff.deactivated",
+        user,
+        before={"active": not active},
+        after={"active": active},
+    )
+    return user

@@ -51,16 +51,17 @@ def test_seller_views_never_query_products_directly():
 
 
 def test_every_admin_view_is_restricted_to_the_admin_role():
-    """Les fichiers admin_*.py voient tout : chaque vue doit exiger le rôle admin."""
+    """Les fichiers admin_*.py voient tout : chaque vue exige le rôle admin, ou l'équipe
+    (admin ou employé, DEC-153) pour les tâches du quotidien. Jamais un vendeur."""
     import re
 
     root = Path(__file__).resolve().parent.parent / "apps"
     for path in root.glob("*/api/admin_*.py"):
         source = path.read_text(encoding="utf-8")
         views = re.findall(r"^class (\w+)\((?:[^)]*View[^)]*)\):", source, re.M)
-        guarded = re.findall(r"permission_classes = \[IsAdminRole\]", source)
+        guarded = re.findall(r"permission_classes = \[(?:IsAdminRole|IsTeam)\]", source)
         assert views, path.name
-        assert len(guarded) == len(views), f"{path.name} : une vue sans IsAdminRole"
+        assert len(guarded) == len(views), f"{path.name} : une vue sans IsAdminRole ni IsTeam"
 
 
 ADMIN_ROUTES = [

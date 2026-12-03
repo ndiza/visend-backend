@@ -22,3 +22,23 @@ class IsAdminRole(BasePermission):
     def has_permission(self, request, view):
         user = request.user
         return bool(user and user.is_authenticated and user.role == "admin" and user.is_active)
+
+
+def is_team(user) -> bool:
+    """Admin ou employé actif (DEC-153)."""
+    return bool(
+        user and user.is_authenticated and user.role in ("admin", "staff") and user.is_active
+    )
+
+
+def is_staff_member(user) -> bool:
+    """Employé (DEC-153) : jamais de chiffre financier, jamais d'action sur l'argent."""
+    return bool(user and user.is_authenticated and user.role == "staff")
+
+
+class IsTeam(BasePermission):
+    """Admin ou employé (DEC-153) : tâches du quotidien (commandes, livraisons, produits et
+    stock, messagerie, litiges). Tout le reste reste réservé à l'admin (IsAdminRole)."""
+
+    def has_permission(self, request, view):
+        return is_team(request.user)

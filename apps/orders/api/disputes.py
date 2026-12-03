@@ -6,7 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.exceptions import error_response
-from apps.core.permissions import IsAdminRole, IsSeller
+from apps.core.permissions import IsSeller, IsTeam
 from apps.orders.disputes import close_dispute, open_dispute
 from apps.orders.models import Dispute
 from apps.orders.services import OrderError
@@ -93,7 +93,7 @@ class SellerDisputesView(APIView):
 class AdminDisputesView(APIView):
     """File des litiges (les ouverts d'abord, les plus anciens en premier)."""
 
-    permission_classes = [IsAdminRole]
+    permission_classes = [IsTeam]
 
     @extend_schema(
         parameters=[OpenApiParameter("status", str, enum=Dispute.Status.values)],
@@ -108,7 +108,7 @@ class AdminDisputesView(APIView):
 
 
 class AdminCloseDisputeView(APIView):
-    permission_classes = [IsAdminRole]
+    permission_classes = [IsTeam]
 
     @extend_schema(request=CloseDisputeSerializer, responses=AdminDisputeSerializer)
     def post(self, request, public_id):

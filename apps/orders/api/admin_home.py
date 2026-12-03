@@ -16,7 +16,7 @@ from apps.catalog.models import CatalogSettings, Product
 from apps.commissions.models import Commission
 from apps.core.exceptions import error_response
 from apps.core.periods import TIMELINE_SCALES
-from apps.core.permissions import IsAdminRole
+from apps.core.permissions import IsAdminRole, IsTeam, is_staff_member
 from apps.logistics.models import ReceivingAccounts
 from apps.logistics.selectors import refusal_stats_for
 from apps.orders.api.admin_views import CASH_REMITTANCE_DELAY
@@ -235,10 +235,20 @@ def admin_indicators() -> dict:
     }
 
 
+STAFF_HIDDEN_QUEUES = (
+    "sellers_to_review",
+    "cash_to_confirm",
+    "cash_overdue",
+    "payments_pending",
+    "commissions_due",
+    "commissions_due_xof",
+)
+
+
 class AdminDashboardView(APIView):
     """Files de travail du jour, chacune avec son compteur (SC-30)."""
 
-    permission_classes = [IsAdminRole]
+    permission_classes = [IsTeam]
 
     @extend_schema(responses=_Counts)
     def get(self, request):
@@ -257,7 +267,7 @@ class AdminDashboardView(APIView):
         refused_pending = [
             o for o in refused_pending.prefetch_related("items") if o.refused_return_pending
         ]
-        return Response(
+        counts = Response(
             {
                 "sellers_to_review": SellerProfile.objects.filter(
                     status=SellerProfile.Status.PENDING_REVIEW,
@@ -284,6 +294,11 @@ class AdminDashboardView(APIView):
                 "disputes_open": Dispute.objects.filter(status=Dispute.Status.OPEN).count(),
             }
         )
+        if is_staff_member(request.user):
+            # DEC-153 : ni montant ni tâche réservée à l'admin (argent, validation des vendeurs).
+            for key in STAFF_HIDDEN_QUEUES:
+                counts.data.pop(key, None)
+        return counts
 
 
 class AdminIndicatorsView(APIView):

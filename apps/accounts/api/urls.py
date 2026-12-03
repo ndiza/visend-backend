@@ -3,9 +3,11 @@ from rest_framework.routers import SimpleRouter
 
 from apps.accounts.api import views
 from apps.accounts.api.admin_views import AdminSellerViewSet
+from apps.accounts.api.staff import AdminStaffViewSet
 
 router = SimpleRouter(trailing_slash=False, use_regex_path=False)
 router.register("admin/sellers", AdminSellerViewSet, basename="admin-seller")
+router.register("admin/staff", AdminStaffViewSet, basename="admin-staff")
 
 urlpatterns = [
     path("auth/csrf", views.CsrfView.as_view(), name="auth-csrf"),

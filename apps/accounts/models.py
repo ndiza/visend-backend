@@ -20,6 +20,8 @@ class User(AbstractUser):
     class Role(models.TextChoices):
         SELLER = "seller", "E-commerçant"
         ADMIN = "admin", "Administrateur"
+        # DEC-153 : employé ajouté par l'admin. Tâches du quotidien, aucun chiffre financier.
+        STAFF = "staff", "Employé"
 
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     role = models.CharField(max_length=16, choices=Role.choices, default=Role.SELLER)
@@ -28,7 +30,7 @@ class User(AbstractUser):
         db_table = "accounts_user"
         constraints = [
             models.CheckConstraint(
-                condition=Q(role__in=["seller", "admin"]), name="user_role_valid"
+                condition=Q(role__in=["seller", "admin", "staff"]), name="user_role_valid"
             ),
             # DEC-116 : l'e-mail sert à se connecter, il est donc unique (sans tenir compte
             # des majuscules). Les anciens comptes sans e-mail restent permis.

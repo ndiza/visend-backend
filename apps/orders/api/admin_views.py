@@ -18,7 +18,7 @@ from apps.audit.api import JournalEntrySerializer
 from apps.audit.selectors import journal_for
 from apps.audit.services import record
 from apps.core.exceptions import error_response
-from apps.core.permissions import IsAdminRole
+from apps.core.permissions import IsAdminRole, IsTeam
 from apps.logistics.models import DeliveryAttempt
 from apps.logistics.services import (
     confirm_cash_remittance,
@@ -198,7 +198,16 @@ class CustomerReturnSerializer(serializers.Serializer):
     ]
 )
 class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
-    permission_classes = [IsAdminRole]
+    # DEC-153 : l'employé traite les commandes et saisit les livraisons. Ce qui confirme de
+    # l'argent reçu (espèces, paiement hors Dakar) ou en rend (retour client) reste à l'admin.
+    permission_classes = [IsTeam]
+    ADMIN_ONLY_ACTIONS = ("cash_remittance", "mobile_payment", "customer_return")
+
+    def get_permissions(self):
+        if self.action in self.ADMIN_ONLY_ACTIONS:
+            return [IsAdminRole()]
+        return super().get_permissions()
+
     serializer_class = AdminOrderSerializer
     lookup_field = "public_id"
     lookup_value_converter = "uuid"

@@ -14,7 +14,7 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import SellerProfile
 from apps.core.exceptions import error_response
-from apps.core.permissions import IsAdminRole, IsSeller
+from apps.core.permissions import IsSeller, IsTeam, is_team
 from apps.messaging.models import Conversation, Message
 from apps.messaging.services import (
     MessageError,
@@ -129,7 +129,7 @@ class ConversationRowSerializer(serializers.Serializer):
 class AdminConversationsView(APIView):
     """Toutes les discussions, la plus récente en haut, avec le nombre de messages non lus."""
 
-    permission_classes = [IsAdminRole]
+    permission_classes = [IsTeam]
 
     @extend_schema(responses=ConversationRowSerializer(many=True))
     def get(self, request):
@@ -163,7 +163,7 @@ class AdminConversationsView(APIView):
 class AdminConversationView(APIView):
     """Une discussion vue par l'admin ; il répond au vendeur. Lire marque ses messages lus."""
 
-    permission_classes = [IsAdminRole]
+    permission_classes = [IsTeam]
     parser_classes = [JSONParser, MultiPartParser, FormParser]
 
     def _seller(self, public_id) -> SellerProfile:
@@ -184,7 +184,7 @@ class AdminConversationView(APIView):
 
 
 class AdminUnreadView(APIView):
-    permission_classes = [IsAdminRole]
+    permission_classes = [IsTeam]
 
     @extend_schema(responses=_Unread)
     def get(self, request):
@@ -203,7 +203,7 @@ class MessageFileView(APIView):
         if message is None or not message.attachment:
             raise Http404
         user = request.user
-        is_admin = user.role == "admin" and user.is_active
+        is_admin = is_team(user)  # admin ou employé (DEC-153)
         own = (
             hasattr(user, "seller_profile")
             and message.conversation.seller_id == user.seller_profile.pk

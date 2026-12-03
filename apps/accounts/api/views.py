@@ -63,6 +63,8 @@ def me_payload(user) -> dict:
         "username": user.username,
         "email": user.email,
     }
+    if user.role in ("admin", "staff"):
+        data["full_name"] = user.first_name or user.username  # nom affiché dans l'en-tête
     profile = getattr(user, "seller_profile", None)
     if profile is not None:
         data["seller"] = {
@@ -85,7 +87,8 @@ _MeSerializer = inline_serializer(
     name="Me",
     fields={
         "id": serializers.UUIDField(),
-        "role": serializers.ChoiceField(["seller", "admin"]),
+        "role": serializers.ChoiceField(["seller", "admin", "staff"]),
+        "full_name": serializers.CharField(required=False),
         "username": serializers.CharField(),
         "email": serializers.CharField(),
         "seller": serializers.DictField(required=False),
