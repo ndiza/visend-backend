@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 from apps.core.exceptions import error_response
 from apps.core.permissions import IsSeller
 from apps.integrations import bictorys, saspay
+from apps.integrations.saspay import logger as saspay_logger
 from apps.subscriptions.models import Subscription, SubscriptionPlan, TrainingLink
 from apps.subscriptions.online import is_available as online_payment_available
 from apps.subscriptions.proration import quotes_for
@@ -211,12 +212,17 @@ class SaspayWebhookView(APIView):
             payload = json.loads(raw or b"{}")
         except ValueError:
             payload = None
-        if isinstance(payload, dict) and payload.get("event") == "webhook.test":
-            # Message de test envoyé par SasPay à la création du webhook : il exige une réponse
-            # 2xx. Aucun effet (rien n'est lu ni écrit), qu'il soit signé ou non.
-            return Response(status=200)
         if not saspay.webhook_is_authentic(request.headers, raw):
-            return Response(status=403)
+            # Non signé ou mal signé (dont le message de test de SasPay à la création du
+            # webhook, qui exige une réponse 2xx) : 200 mais AUCUN effet. Seuls les avis signés
+            # sont traités ; l'état est de toute façon relu chez SasPay avant toute activation.
+            saspay_logger.warning(
+                "Avis SasPay non authentifié ignoré : événement=%s, clés=%s, en-têtes=%s",
+                payload.get("event") if isinstance(payload, dict) else None,
+                sorted(payload)[:10] if isinstance(payload, dict) else type(payload).__name__,
+                sorted(h for h in request.headers if h.lower().startswith("x-")),
+            )
+            return Response(status=200)
         if isinstance(payload, dict):
             handle_saspay_webhook(payload)
         return Response(status=200)

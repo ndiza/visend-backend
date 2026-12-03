@@ -135,7 +135,7 @@ def test_dec133_a_forged_or_replayed_webhook_has_no_effect(approved_seller, sell
     seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
     gateway["sessions"]["sess-1"] = {"status": "PAID", "transaction_status": "SUCCESS"}
 
-    assert _signed(_event(), secret="mauvais").status_code == 403
+    assert _signed(_event(), secret="mauvais").status_code == 200  # ignoré, sans effet
     assert SubscriptionPayment.objects.get().status == "pending"
 
     _signed(_event())
@@ -202,7 +202,7 @@ def test_dec133_without_saspay_keys_online_payment_is_off(approved_seller, selle
 
 
 @pytest.mark.django_db
-def test_dec133_the_saspay_test_ping_gets_200_without_any_effect(
+def test_dec133_any_unsigned_call_gets_200_without_any_effect(
     approved_seller, seller_client, gateway
 ):
     seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
@@ -214,3 +214,8 @@ def test_dec133_the_saspay_test_ping_gets_200_without_any_effect(
 
     assert response.status_code == 200
     assert SubscriptionPayment.objects.get().status == "pending"  # rien n'a été activé
+    unsigned_real_looking = APIClient().post(
+        WEBHOOK, {"event": "transaction.success", "data": {"id": "tx-9"}}, format="json"
+    )
+    assert unsigned_real_looking.status_code == 200
+    assert SubscriptionPayment.objects.get().status == "pending"
