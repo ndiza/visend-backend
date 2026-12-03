@@ -203,7 +203,7 @@ class MessageFileView(APIView):
         if message is None or not message.attachment:
             raise Http404
         user = request.user
-        is_admin = is_team(user)  # admin ou employé (DEC-153)
+        is_admin = is_team(user)  # admin ou employé (DEC-156)
         own = (
             hasattr(user, "seller_profile")
             and message.conversation.seller_id == user.seller_profile.pk

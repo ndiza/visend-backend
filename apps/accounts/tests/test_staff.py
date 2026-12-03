@@ -1,4 +1,4 @@
-"""Employés (DEC-153) : créés par l'admin, tâches du quotidien, aucun chiffre financier."""
+"""Employés (DEC-156) : créés par l'admin, tâches du quotidien, aucun chiffre financier."""
 
 from urllib.parse import parse_qs, urlparse
 

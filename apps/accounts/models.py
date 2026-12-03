@@ -20,7 +20,7 @@ class User(AbstractUser):
     class Role(models.TextChoices):
         SELLER = "seller", "E-commerçant"
         ADMIN = "admin", "Administrateur"
-        # DEC-153 : employé ajouté par l'admin. Tâches du quotidien, aucun chiffre financier.
+        # DEC-156 : employé ajouté par l'admin. Tâches du quotidien, aucun chiffre financier.
         STAFF = "staff", "Employé"
 
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)

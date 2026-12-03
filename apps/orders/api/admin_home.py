@@ -295,7 +295,7 @@ class AdminDashboardView(APIView):
             }
         )
         if is_staff_member(request.user):
-            # DEC-153 : ni montant ni tâche réservée à l'admin (argent, validation des vendeurs).
+            # DEC-156 : ni montant ni tâche réservée à l'admin (argent, validation des vendeurs).
             for key in STAFF_HIDDEN_QUEUES:
                 counts.data.pop(key, None)
         return counts

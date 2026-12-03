@@ -62,7 +62,7 @@ class AdminMediaSerializer(serializers.ModelSerializer):
             return None
 
 
-# DEC-153 : un employé ne voit pas le prix d'achat et ne change aucun montant.
+# DEC-156 : un employé ne voit pas le prix d'achat et ne change aucun montant.
 STAFF_HIDDEN = ("purchase_price_xof",)
 STAFF_LOCKED = (
     "price_xof",
@@ -192,7 +192,7 @@ class AdminProductViewSet(
     serializer_class = AdminProductSerializer
 
     def get_permissions(self):
-        # DEC-153 : créer, supprimer un produit et lire son journal (prix) : admin seulement.
+        # DEC-156 : créer, supprimer un produit et lire son journal (prix) : admin seulement.
         if self.action in ("create", "destroy", "journal"):
             return [IsAdminRole()]
         return super().get_permissions()
@@ -424,7 +424,7 @@ class AdminCategoryViewSet(
     permission_classes = [IsTeam]
 
     def get_permissions(self):
-        # DEC-153 : l'employé lit les catégories (fiche produit) ; les modifier reste admin.
+        # DEC-156 : l'employé lit les catégories (fiche produit) ; les modifier reste admin.
         if self.action != "list":
             return [IsAdminRole()]
         return super().get_permissions()

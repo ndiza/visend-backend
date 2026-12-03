@@ -1,4 +1,4 @@
-"""Employés (DEC-153) : l'admin les ajoute, les désactive et leur renvoie le lien d'accès.
+"""Employés (DEC-156) : l'admin les ajoute, les désactive et leur renvoie le lien d'accès.
 
 Un employé se connecte comme tout le monde (e-mail et mot de passe) ; il ne s'inscrit jamais.
 """

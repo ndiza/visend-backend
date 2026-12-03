@@ -52,7 +52,7 @@ def test_seller_views_never_query_products_directly():
 
 def test_every_admin_view_is_restricted_to_the_admin_role():
     """Les fichiers admin_*.py voient tout : chaque vue exige le rôle admin, ou l'équipe
-    (admin ou employé, DEC-153) pour les tâches du quotidien. Jamais un vendeur."""
+    (admin ou employé, DEC-156) pour les tâches du quotidien. Jamais un vendeur."""
     import re
 
     root = Path(__file__).resolve().parent.parent / "apps"

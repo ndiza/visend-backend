@@ -408,7 +408,7 @@ def reactivate_seller(seller: SellerProfile, admin) -> SellerProfile:
     )
 
 
-# --- Employés (DEC-153) : comptes créés par l'admin, sans inscription publique
+# --- Employés (DEC-156) : comptes créés par l'admin, sans inscription publique
 
 
 def send_staff_invitation(user) -> bool:
