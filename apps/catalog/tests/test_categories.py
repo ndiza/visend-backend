@@ -157,3 +157,17 @@ def test_sellers_and_visitors_cannot_manage_categories(make_seller, seller_clien
     assert seller.post(ADMIN, {"name": "X"}, format="json").status_code == 403
     assert client.get(ADMIN).status_code in (401, 403)
     assert client.get(SECTIONS).status_code in (401, 403)
+
+
+def test_the_admin_filters_products_by_category(admin):
+    tech = Category.objects.create(name="Tests filtre")
+    _product("Montre", category=tech)
+    _product("Lampe")
+
+    in_tech = admin.get(f"/api/v1/admin/products?category={tech.public_id}").json()["results"]
+    others = admin.get("/api/v1/admin/products?category=none").json()["results"]
+    wrong = admin.get("/api/v1/admin/products?category=pas-un-id").json()["results"]
+
+    assert [p["name"] for p in in_tech] == ["Montre"]
+    assert "Lampe" in [p["name"] for p in others] and "Montre" not in [p["name"] for p in others]
+    assert wrong == []

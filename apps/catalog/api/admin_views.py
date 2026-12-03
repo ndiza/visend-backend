@@ -2,6 +2,7 @@
 
 import mimetypes
 from pathlib import PurePosixPath
+from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -151,6 +152,9 @@ def _changes(before: Product, after: dict) -> tuple[dict, dict]:
     parameters=[
         OpenApiParameter("search", str, description="Nom du produit"),
         OpenApiParameter("status", str, description="draft, published, archived"),
+        OpenApiParameter(
+            "category", str, description="Identifiant d'une catégorie, ou « none » pour Autres"
+        ),
     ]
 )
 class AdminProductViewSet(
@@ -185,6 +189,14 @@ class AdminProductViewSet(
             queryset = queryset.filter(status=params["status"])
         if params.get("search", "").strip():
             queryset = queryset.filter(Q(name__icontains=params["search"].strip()))
+        category = params.get("category", "")
+        if category == "none":
+            queryset = queryset.filter(category__isnull=True)  # « Autres »
+        elif category:
+            try:
+                queryset = queryset.filter(category__public_id=UUID(category))
+            except ValueError:
+                queryset = queryset.none()
         return queryset
 
     def perform_create(self, serializer):
