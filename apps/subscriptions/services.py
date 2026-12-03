@@ -126,4 +126,7 @@ def activate_subscription(
                 "reference": reference,
             },
         )
+        from apps.subscriptions.welcome import schedule_welcome_email
+
+        schedule_welcome_email(subscription)  # DEC-157 : premier abonnement seulement
     return subscription

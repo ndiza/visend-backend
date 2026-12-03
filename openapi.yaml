@@ -1485,6 +1485,11 @@ paths:
     get:
       operationId: v1_admin_products_list
       parameters:
+      - in: query
+        name: category
+        schema:
+          type: string
+        description: Identifiant d'une catégorie, ou « none » pour Autres
       - name: page
         required: false
         in: query
@@ -1522,6 +1527,11 @@ paths:
       operationId: v1_admin_products_create
       parameters:
       - in: query
+        name: category
+        schema:
+          type: string
+        description: Identifiant d'une catégorie, ou « none » pour Autres
+      - in: query
         name: search
         schema:
           type: string
@@ -1558,6 +1568,11 @@ paths:
     get:
       operationId: v1_admin_products_retrieve
       parameters:
+      - in: query
+        name: category
+        schema:
+          type: string
+        description: Identifiant d'une catégorie, ou « none » pour Autres
       - in: path
         name: public_id
         schema:
@@ -1588,6 +1603,11 @@ paths:
     patch:
       operationId: v1_admin_products_partial_update
       parameters:
+      - in: query
+        name: category
+        schema:
+          type: string
+        description: Identifiant d'une catégorie, ou « none » pour Autres
       - in: path
         name: public_id
         schema:
@@ -1629,6 +1649,11 @@ paths:
     delete:
       operationId: v1_admin_products_destroy
       parameters:
+      - in: query
+        name: category
+        schema:
+          type: string
+        description: Identifiant d'une catégorie, ou « none » pour Autres
       - in: path
         name: public_id
         schema:
@@ -1656,6 +1681,11 @@ paths:
     get:
       operationId: v1_admin_products_journal_list
       parameters:
+      - in: query
+        name: category
+        schema:
+          type: string
+        description: Identifiant d'une catégorie, ou « none » pour Autres
       - name: page
         required: false
         in: query
@@ -1700,6 +1730,11 @@ paths:
       operationId: v1_admin_products_media_create
       description: 'Photo (JPG, PNG, WebP, 10 Mo) ou vidéo (MP4, 100 Mo) : DEC-40.'
       parameters:
+      - in: query
+        name: category
+        schema:
+          type: string
+        description: Identifiant d'une catégorie, ou « none » pour Autres
       - in: path
         name: public_id
         schema:
@@ -1837,6 +1872,11 @@ paths:
       operationId: v1_admin_products_stock_create
       description: Entrée de marchandise ou correction de stock, avec motif obligatoire.
       parameters:
+      - in: query
+        name: category
+        schema:
+          type: string
+        description: Identifiant d'une catégorie, ou « none » pour Autres
       - in: path
         name: public_id
         schema:
@@ -1880,6 +1920,11 @@ paths:
     get:
       operationId: v1_admin_products_stock_movements_list
       parameters:
+      - in: query
+        name: category
+        schema:
+          type: string
+        description: Identifiant d'une catégorie, ou « none » pour Autres
       - name: page
         required: false
         in: query
@@ -3736,6 +3781,18 @@ paths:
                 items:
                   $ref: '#/components/schemas/SellerTrainingLink'
           description: ''
+  /api/v1/seller/welcome/seen:
+    post:
+      operationId: v1_seller_welcome_seen_create
+      description: 'DEC-157 : le vendeur ferme le message de bienvenue ; il ne revient
+        plus.'
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
   /api/v1/webhooks/bictorys:
     post:
       operationId: v1_webhooks_bictorys_create
@@ -6033,6 +6090,10 @@ components:
           type: boolean
           description: 'Un niveau supérieur existe : encart « Passez au niveau supérieur
             » (DEC-83)'
+        show_welcome:
+          type: boolean
+          description: 'DEC-157 : message de bienvenue du premier abonnement, pas
+            encore fermé'
         online_payment:
           type: boolean
           description: 'DEC-124/DEC-133 : paiement en ligne disponible (sinon, WhatsApp)'
@@ -6046,6 +6107,7 @@ components:
       - online_payment
       - reason
       - renewal_reminder
+      - show_welcome
       - subscription_state
       - trial_only
     SellerAnnouncement:

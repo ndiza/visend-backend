@@ -9,7 +9,11 @@
 <tr><td style="font-size:18px;font-weight:bold;padding-bottom:20px">{{ brand }}</td></tr>
 <tr><td style="font-size:15px;line-height:1.5">
 <p style="margin:0 0 12px">{{ greeting }}</p>
-<p style="margin:0 0 24px">{{ intro }}</p>
+<p style="margin:0 0 {% if paragraphs or steps %}12px{% else %}24px{% endif %}">{{ intro }}</p>
+{% for paragraph in paragraphs %}<p style="margin:0 0 12px">{{ paragraph }}</p>
+{% endfor %}{% if steps %}<p style="margin:12px 0 6px;font-weight:bold">{{ steps_title }}</p>
+<ol style="margin:0 0 24px;padding-left:20px">{% for step in steps %}<li style="margin:0 0 4px">{{ step }}</li>{% endfor %}</ol>
+{% elif paragraphs %}<div style="height:12px"></div>{% endif %}
 <p style="margin:0 0 24px">
   <a href="{{ link }}"
      style="display:inline-block;background:#0B8A5C;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:999px">{{ action_label }}</a>

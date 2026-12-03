@@ -14,6 +14,7 @@ from apps.subscriptions.models import Subscription, SubscriptionPlan, TrainingLi
 from apps.subscriptions.online import is_available as online_payment_available
 from apps.subscriptions.proration import quotes_for
 from apps.subscriptions.selectors import catalog_access_for, renewal_reminder
+from apps.subscriptions.welcome import mark_welcome_seen, show_welcome
 
 _AccessSerializer = inline_serializer(
     name="SellerAccess",
@@ -40,6 +41,9 @@ _AccessSerializer = inline_serializer(
         ),
         "can_upgrade": serializers.BooleanField(
             help_text="Un niveau supérieur existe : encart « Passez au niveau supérieur » (DEC-83)"
+        ),
+        "show_welcome": serializers.BooleanField(
+            help_text="DEC-157 : message de bienvenue du premier abonnement, pas encore fermé"
         ),
         "online_payment": serializers.BooleanField(
             help_text="DEC-124/DEC-133 : paiement en ligne disponible (sinon, WhatsApp)"
@@ -73,6 +77,7 @@ class SellerAccessView(APIView):
                     is_active=True, level__gt=access.level
                 ).exists(),
                 "online_payment": online_payment_available(),
+                "show_welcome": show_welcome(request.user.seller_profile),
             }
         )
 
@@ -269,3 +274,14 @@ class SellerTrainingLinksView(generics.ListAPIView):
         return TrainingLink.objects.filter(is_active=True, level_id__lte=access.level).order_by(
             "level", "position", "id"
         )
+
+
+class SellerWelcomeSeenView(APIView):
+    """DEC-157 : le vendeur ferme le message de bienvenue ; il ne revient plus."""
+
+    permission_classes = [IsSeller]
+
+    @extend_schema(request=None, responses={204: None})
+    def post(self, request):
+        mark_welcome_seen(request.user.seller_profile)
+        return Response(status=204)

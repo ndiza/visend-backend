@@ -29,6 +29,7 @@ from apps.integrations.models import ProviderEvent
 from apps.subscriptions.models import Subscription, SubscriptionPayment, SubscriptionPlan
 from apps.subscriptions.proration import UPGRADE, live_subscription, quote
 from apps.subscriptions.services import SubscriptionError
+from apps.subscriptions.welcome import schedule_welcome_email
 
 PROVIDER = "bictorys"  # nom historique, gardé pour les paiements Bictorys
 BICTORYS, SASPAY = "bictorys", "saspay"
@@ -263,6 +264,7 @@ def _activate(reference: str, *, provider: str, method: str, check=None) -> str:
                 "method": method,
             },
         )
+        schedule_welcome_email(subscription)  # DEC-157 : premier abonnement seulement
     return "activated"
 
 

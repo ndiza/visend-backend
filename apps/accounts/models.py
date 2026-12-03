@@ -80,6 +80,9 @@ class SellerProfile(PublicIdModel, TimeStampedModel):
     # DEC-90 : preuve de l'acceptation des conditions d'utilisation à l'inscription.
     # Vide pour les comptes créés avant cette règle.
     terms_accepted_at = models.DateTimeField(null=True, blank=True)
+    # DEC-157 : bienvenue au premier abonnement activé, une seule fois (e-mail, puis écran).
+    welcome_email_sent_at = models.DateTimeField(null=True, blank=True)
+    welcome_seen_at = models.DateTimeField(null=True, blank=True)
     # DEC-75 : accessible uniquement à l'admin, chaque consultation est journalisée (audit).
     id_document = models.FileField(
         storage=_private_storage, upload_to=_id_document_path, blank=True

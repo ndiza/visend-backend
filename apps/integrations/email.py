@@ -19,10 +19,25 @@ BRAND_NAME = "Access Digital Groupe"
 
 
 def send_action_email(
-    *, to: str, subject: str, greeting: str, intro: str, action_label: str, link: str, outro: str
+    *,
+    to: str,
+    subject: str,
+    greeting: str,
+    intro: str,
+    action_label: str,
+    link: str,
+    outro: str,
+    paragraphs: tuple[str, ...] = (),
+    steps: tuple[str, ...] = (),
+    steps_title: str = "",
 ) -> bool:
-    """Envoie un e-mail avec un bouton d'action. Renvoie False si l'envoi a échoué."""
-    text = f"{greeting}\n\n{intro}\n{link}\n\n{outro}"
+    """Envoie un e-mail avec un bouton d'action. Renvoie False si l'envoi a échoué.
+
+    `paragraphs` (après l'introduction) et `steps` (liste numérotée) sont facultatifs."""
+    body = [intro, *paragraphs]
+    if steps:
+        body.append("\n".join([steps_title, *(f"{i}. {s}" for i, s in enumerate(steps, 1))]))
+    text = f"{greeting}\n\n" + "\n\n".join(body) + f"\n\n{link}\n\n{outro}"
     message = EmailMultiAlternatives(subject, text, settings.DEFAULT_FROM_EMAIL, [to])
     html = render_to_string(  # échappement automatique des textes et du lien
         "emails/action.html",
@@ -33,6 +48,9 @@ def send_action_email(
             "action_label": action_label,
             "link": link,
             "outro": outro,
+            "paragraphs": paragraphs,
+            "steps": steps,
+            "steps_title": steps_title,
         },
     )
     message.attach_alternative(html, "text/html")

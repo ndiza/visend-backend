@@ -39,6 +39,7 @@ from apps.subscriptions.api.views import (
     SellerSubscriptionHistoryView,
     SellerSubscriptionOptionsView,
     SellerTrainingLinksView,
+    SellerWelcomeSeenView,
 )
 
 city_router = SimpleRouter(trailing_slash=False, use_regex_path=False)
@@ -69,6 +70,7 @@ api_v1: list = [
     ),
     path("webhooks/bictorys", BictorysWebhookView.as_view(), name="bictorys-webhook"),
     path("webhooks/saspay", SaspayWebhookView.as_view(), name="saspay-webhook"),
+    path("seller/welcome/seen", SellerWelcomeSeenView.as_view(), name="seller-welcome-seen"),
     path(
         "seller/subscriptions/sync",
         SellerPaymentSyncView.as_view(),
