@@ -98,3 +98,36 @@ def test_dec75_id_document_has_no_public_url(seller, tmp_path, settings):
 
     with pytest.raises(ValueError):
         _ = seller.id_document.url
+
+
+# --- Plan de test B1 (H1 : périmètre étendu à la pièce d'identité) ------------------------
+
+
+def test_B1_12_html_filename_with_real_png_bytes_is_never_stored_as_html(
+    seller, tmp_path, settings
+):
+    """CNI : upload d'un fichier .html dont le contenu est en réalité un PNG. `services.py`
+    vérifie l'extension (liste blanche) avant même de lire la signature binaire : un ".html"
+    est donc toujours refusé (400 invalid_document), jamais stocké sous aucun nom — assertion
+    stricte (aller-retour 1/3), pas de double issue possible ici."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from apps.accounts.services import AccountError, submit_verification_documents
+
+    settings.PRIVATE_MEDIA_ROOT = tmp_path / "private"
+    seller.phone_verified_at = timezone.now()
+    seller.save()
+    payload = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+
+    with pytest.raises(AccountError) as exc:
+        submit_verification_documents(
+            seller,
+            id_document=SimpleUploadedFile("piege.html", payload, content_type="text/html"),
+            payout_wallet=SellerProfile.PayoutWallet.WAVE,
+            payout_phone="+221770000099",
+            payout_account_name="Awa Diop",
+        )
+
+    assert exc.value.code == "invalid_document"
+    seller.refresh_from_db()
+    assert not seller.id_document

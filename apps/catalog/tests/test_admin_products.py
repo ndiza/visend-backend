@@ -222,3 +222,71 @@ def test_dec81_admin_ticks_a_product_for_the_public_page(admin, created):
 
     assert ticked.status_code == 200 and ticked.json()["in_public_preview"] is True
     assert Product.objects.get(public_id=created["id"]).in_public_preview is True
+
+
+# --- Plan de test B1 (H1 : périmètre étendu aux médias produits) --------------------------
+
+
+def test_B1_11_svg_filename_with_real_jpeg_bytes_is_renamed_to_jpg_and_accepted(
+    admin, created, settings, tmp_path
+):
+    """Média produit : upload d'un .svg dont le contenu est en réalité un JPEG. Assertion
+    stricte (aller-retour 1/3) : le fichier est accepté et renommé d'après sa signature
+    réelle (.jpg), jamais gardé sous son extension d'origine ni refusé."""
+    settings.MEDIA_ROOT = tmp_path
+    pid = created["id"]
+    payload = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01" + b"0" * 16
+
+    response = admin.post(
+        f"{URL}/{pid}/media",
+        {"kind": "image", "file": SimpleUploadedFile("image.svg", payload)},
+        format="multipart",
+    )
+
+    assert response.status_code == 201
+    media = Product.objects.get(public_id=pid).media.get()
+    assert media.file.name.endswith(".jpg")
+    assert not media.file.name.endswith(".svg")
+
+
+def test_B1_11_complement_jpg_filename_with_html_content_is_refused(
+    admin, created, settings, tmp_path
+):
+    """Complément à B1-11 : un fichier nommé ".jpg" (extension autorisée) mais dont le contenu
+    est en réalité du HTML/JS est refusé — la signature binaire réelle est vérifiée dans la
+    vue admin (`add_media`), en plus de l'extension, pour les médias produits (H1)."""
+    settings.MEDIA_ROOT = tmp_path
+    pid = created["id"]
+    payload = b"<html><script>alert(document.cookie)</script></html>"
+
+    response = admin.post(
+        f"{URL}/{pid}/media",
+        {"kind": "image", "file": SimpleUploadedFile("trap.jpg", payload)},
+        format="multipart",
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_media"
+
+
+def test_B1_historical_svg_media_is_never_served_as_svg_or_html(admin, created, settings, tmp_path):
+    """Un média historique (déposé avant le correctif, contournant la validation) dont le nom
+    stocké porte une extension inattendue (".svg") n'est jamais servi avec un Content-Type
+    interprétable par le navigateur (image/svg+xml, text/html) : repli sur
+    `application/octet-stream`, en téléchargement forcé (devsecops MOYENNE, admin_views.py
+    `AdminMediaView`)."""
+    from django.core.files.base import ContentFile
+
+    from apps.catalog.models import ProductMedia
+
+    settings.MEDIA_ROOT = tmp_path
+    product = Product.objects.get(public_id=created["id"])
+    media = ProductMedia(product=product, kind=ProductMedia.Kind.IMAGE)
+    media.file.save("legacy.svg", ContentFile(b"<svg onload=alert(1)></svg>"), save=True)
+
+    response = admin.get(f"{URL}/{product.public_id}/media/{media.public_id}")
+
+    assert response.status_code == 200
+    assert response["Content-Type"] == "application/octet-stream"
+    assert "attachment" in response["Content-Disposition"]
+    assert response["X-Content-Type-Options"] == "nosniff"

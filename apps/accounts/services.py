@@ -28,6 +28,7 @@ from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
 from apps.accounts.models import PhoneVerification, SellerProfile
 from apps.audit.services import record
+from apps.core.file_signatures import looks_like_image
 from apps.integrations.email import send_action_email
 from apps.integrations.sms import get_sms_sender
 
@@ -55,17 +56,6 @@ def normalize_phone(raw: str) -> str:
     if not re.fullmatch(r"\+\d{8,15}", digits):
         raise AccountError("invalid_phone", "Numéro de téléphone invalide.")
     return digits
-
-
-def _looks_like_image(uploaded) -> bool:
-    """Signature binaire JPEG, PNG ou WebP."""
-    head = uploaded.read(12)
-    uploaded.seek(0)
-    return (
-        head.startswith(b"\xff\xd8\xff")
-        or head.startswith(b"\x89PNG\r\n\x1a\n")
-        or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
-    )
 
 
 def _hash_code(seller_id: int, code: str) -> str:
@@ -304,7 +294,7 @@ def submit_verification_documents(
         raise AccountError("invalid_document", "Photo de la CNI : formats JPG, PNG ou WebP.")
     if id_document.size > ID_DOCUMENT_MAX_BYTES:
         raise AccountError("invalid_document", "Photo de la CNI trop lourde (10 Mo maximum).")
-    if not _looks_like_image(id_document):
+    if not looks_like_image(id_document):
         # security-architecture §6 : on vérifie le contenu réel, pas seulement l'extension.
         raise AccountError("invalid_document", "Le fichier n'est pas une image valide.")
     payout_phone = normalize_phone(payout_phone)

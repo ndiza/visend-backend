@@ -1,6 +1,5 @@
 """Produits et stock vus par l'admin (SC-32, SC-33). Tout changement est journalisé (DEC-97)."""
 
-import mimetypes
 from pathlib import PurePosixPath
 from uuid import UUID
 
@@ -24,6 +23,12 @@ from apps.audit.selectors import journal_for
 from apps.audit.services import record
 from apps.catalog.models import CatalogSettings, Category, Product, ProductMedia
 from apps.core.exceptions import error_response
+from apps.core.file_signatures import (
+    IMAGE,
+    VIDEO,
+    content_type_for_extension,
+    detect_kind_and_extension,
+)
 from apps.core.permissions import IsAdminRole, IsTeam
 from apps.inventory.models import StockMovement
 from apps.inventory.services import StockError, adjust_stock
@@ -257,10 +262,25 @@ class AdminProductViewSet(
         product = self.get_object()
         payload = MediaInputSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
+        kind = payload.validated_data["kind"]
+        file = payload.validated_data["file"]
+        # B1 (périmètre étendu) : la signature binaire réelle doit correspondre au type
+        # déclaré, jamais seulement l'extension fournie (security-architecture §6). Le fichier
+        # est ensuite renommé d'après cette signature, jamais d'après son nom d'origine.
+        detected_kind, detected_extension = detect_kind_and_extension(file)
+        expected_kind = IMAGE if kind == ProductMedia.Kind.IMAGE else VIDEO
+        if detected_kind != expected_kind:
+            return error_response(
+                request,
+                400,
+                "invalid_media",
+                "Le contenu du fichier ne correspond pas au type de média choisi.",
+            )
+        file.name = f"media.{detected_extension}"
         media = ProductMedia(
             product=product,
-            kind=payload.validated_data["kind"],
-            file=payload.validated_data["file"],
+            kind=kind,
+            file=file,
             sort_order=product.media.count(),
         )
         try:
@@ -297,11 +317,21 @@ class AdminMediaView(APIView):
         if media is None:
             return error_response(request, 404, "not_found", "Média introuvable.")
         filename = PurePosixPath(media.file.name).name
-        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        # Content-Type depuis la liste blanche, jamais deviné du nom stocké (média historique
+        # mal nommé : octet-stream en téléchargement forcé, jamais interprété par le
+        # navigateur).
+        content_type = content_type_for_extension(extension)
+        disposition = "inline" if content_type else "attachment"
+        content_type = content_type or "application/octet-stream"
         if settings.DEBUG:
-            return FileResponse(media.file.open("rb"), content_type=content_type)
-        response = HttpResponse(content_type=content_type)
-        response["X-Accel-Redirect"] = f"/protected-media/{escape_uri_path(media.file.name)}"
+            response = FileResponse(media.file.open("rb"), content_type=content_type)
+        else:
+            response = HttpResponse(content_type=content_type)
+            response["X-Accel-Redirect"] = f"/protected-media/{escape_uri_path(media.file.name)}"
+        response["Content-Disposition"] = f'{disposition}; filename="{filename}"'
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Content-Security-Policy"] = "sandbox; default-src 'none'"
         return response
 
     @extend_schema(request=MediaPositionSerializer, responses=AdminProductSerializer)

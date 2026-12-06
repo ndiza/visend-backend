@@ -4,7 +4,6 @@ Sans connexion. Pour chaque produit coché par l'admin : photo, nom, commission 
 requis. Jamais de stock, de prix de vente, de prix d'achat ni de lien de téléchargement.
 """
 
-import mimetypes
 from pathlib import PurePosixPath
 
 from django.conf import settings
@@ -20,6 +19,7 @@ from rest_framework.views import APIView
 from apps.catalog.models import ProductMedia
 from apps.catalog.selectors import public_preview_products
 from apps.core.exceptions import error_response
+from apps.core.file_signatures import content_type_for_extension
 from apps.subscriptions.models import SubscriptionPlan
 from apps.subscriptions.selectors import level_for_commission
 
@@ -110,12 +110,23 @@ class PublicProductImageView(APIView):
         if image is None:
             return error_response(request, 404, "not_found", "Image introuvable.")
         filename = PurePosixPath(image.file.name).name
-        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        # Content-Type depuis la liste blanche, jamais deviné du nom stocké (média historique
+        # mal nommé : octet-stream en téléchargement forcé, jamais interprété par le
+        # navigateur).
+        content_type = content_type_for_extension(extension)
+        # Hors liste blanche (média historique mal nommé) : téléchargement forcé, jamais
+        # affiché par le navigateur. Dans la liste : affiché dans la page, sans nom de
+        # fichier (pas de téléchargement, comme avant le correctif).
+        disposition = "inline" if content_type else f'attachment; filename="{filename}"'
+        content_type = content_type or "application/octet-stream"
         if settings.DEBUG:
             response = FileResponse(image.file.open("rb"), content_type=content_type)
         else:
             response = HttpResponse(content_type=content_type)
             response["X-Accel-Redirect"] = f"/protected-media/{escape_uri_path(image.file.name)}"
-        response["Content-Disposition"] = "inline"
+        response["Content-Disposition"] = disposition
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Content-Security-Policy"] = "sandbox; default-src 'none'"
         response["Cache-Control"] = "public, max-age=300"
         return response

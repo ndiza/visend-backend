@@ -5,6 +5,7 @@ from django.utils import timezone
 
 from apps.accounts.models import SellerProfile
 from apps.catalog.models import MAX_IMAGE_BYTES, MAX_VIDEO_BYTES
+from apps.core.file_signatures import IMAGE, detect_kind_and_extension
 from apps.messaging.models import Conversation, Message
 from apps.orders.models import Order
 
@@ -18,19 +19,13 @@ class MessageError(Exception):
         self.message = message
 
 
-def _kind_of(uploaded) -> str | None:
-    """Type réel du fichier d'après sa signature binaire (pas seulement l'extension)."""
-    head = uploaded.read(12)
-    uploaded.seek(0)
-    if (
-        head.startswith(b"\xff\xd8\xff")
-        or head.startswith(b"\x89PNG\r\n\x1a\n")
-        or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
-    ):
-        return Message.Kind.IMAGE
-    if head[4:8] == b"ftyp":  # conteneur MP4
-        return Message.Kind.VIDEO
-    return None
+def _kind_and_extension_of(uploaded) -> tuple[str, str] | tuple[None, None]:
+    """Type réel du fichier d'après sa signature binaire (jamais d'après son extension ni son
+    `Content-Type` déclaré) : B1 (security-architecture §6)."""
+    kind, extension = detect_kind_and_extension(uploaded)
+    if kind is None:
+        return None, None
+    return (Message.Kind.IMAGE if kind == IMAGE else Message.Kind.VIDEO), extension
 
 
 def conversation_for(seller: SellerProfile) -> Conversation:
@@ -53,14 +48,21 @@ def send_message(
         raise MessageError("message_too_long", f"Message trop long ({MAX_TEXT} caractères max).")
     kind = ""
     if file is not None:
-        kind = _kind_of(file)
+        kind, extension = _kind_and_extension_of(file)
         if kind is None:
-            raise MessageError("invalid_attachment", "Photo JPG, PNG, WebP ou vidéo MP4 seulement.")
+            raise MessageError(
+                "invalid_attachment",
+                "Format non pris en charge : envoyez une photo (JPG, PNG, WebP) ou une "
+                "vidéo (MP4 ou MOV).",
+            )
         limit = MAX_VIDEO_BYTES if kind == Message.Kind.VIDEO else MAX_IMAGE_BYTES
         if file.size > limit:
             raise MessageError(
                 "attachment_too_large", f"Fichier trop lourd (maximum {limit // 2**20} Mo)."
             )
+        # Le fichier est nommé d'après son type réel, jamais d'après l'extension fournie par
+        # l'expéditeur (B1) : `_attachment_path` en dérive le nom stocké.
+        file.name = f"attachment.{extension}"
     order = None
     if order_public_id:
         # Un vendeur ne peut citer que ses propres commandes (isolation entre vendeurs).

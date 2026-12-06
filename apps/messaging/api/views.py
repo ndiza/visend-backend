@@ -1,6 +1,5 @@
 """Messagerie vendeur ↔ équipe ADG : routes vendeur, routes admin, pièces jointes protégées."""
 
-import mimetypes
 from pathlib import PurePosixPath
 
 from django.http import FileResponse, Http404
@@ -14,6 +13,7 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import SellerProfile
 from apps.core.exceptions import error_response
+from apps.core.file_signatures import content_type_for_extension
 from apps.core.permissions import IsSeller, IsTeam, is_team
 from apps.messaging.models import Conversation, Message
 from apps.messaging.services import (
@@ -211,7 +211,18 @@ class MessageFileView(APIView):
         if not (is_admin or own):
             raise Http404
         filename = PurePosixPath(message.attachment.name).name
-        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-        response = FileResponse(message.attachment.open("rb"), content_type=content_type)
-        response["Content-Disposition"] = f'inline; filename="{filename}"'
+        extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        # Content-Type choisi côté serveur, depuis la liste blanche : jamais déduit du nom
+        # de fichier (B1-08, B1-10). Un nom hors liste (donnée historique mal nommée) est
+        # servi en téléchargement forcé, jamais interprété par le navigateur.
+        content_type = content_type_for_extension(extension)
+        disposition = "inline" if content_type else "attachment"
+        response = FileResponse(
+            message.attachment.open("rb"), content_type=content_type or "application/octet-stream"
+        )
+        response["Content-Disposition"] = f'{disposition}; filename="{filename}"'
+        # B1-09 : empêche l'exécution de tout script, même si un navigateur ignorait le
+        # Content-Type (sandbox interdit aussi le flux descendant, les formulaires, etc.).
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Content-Security-Policy"] = "sandbox; default-src 'none'"
         return response

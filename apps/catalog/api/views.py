@@ -1,6 +1,5 @@
 """Catalogue vendeur. Toutes les lectures passent par catalog.selectors (DEC-21, DEC-23)."""
 
-import mimetypes
 import uuid
 from pathlib import PurePosixPath
 
@@ -16,6 +15,7 @@ from rest_framework.views import APIView
 from apps.catalog.api.serializers import CategorySerializer, SellerProductSerializer
 from apps.catalog.models import Category, ProductMedia
 from apps.catalog.selectors import visible_media_for, visible_products_for
+from apps.core.file_signatures import content_type_for_extension
 from apps.core.permissions import IsSeller
 
 
@@ -142,11 +142,21 @@ class SellerMediaDownloadView(APIView):
             raise Http404 from exc
 
         filename = PurePosixPath(media.file.name).name
-        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        # Content-Type depuis la liste blanche, jamais deviné du nom stocké (un média
+        # historique mal nommé n'a pas de Content-Type ici, donc pas de sniff possible).
+        content_type = content_type_for_extension(extension) or "application/octet-stream"
         if settings.DEBUG:
-            return FileResponse(media.file.open("rb"), as_attachment=True, filename=filename)
-
-        response = HttpResponse(content_type=content_type)
-        response["X-Accel-Redirect"] = f"/protected-media/{escape_uri_path(media.file.name)}"
-        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+            response = FileResponse(
+                media.file.open("rb"),
+                as_attachment=True,
+                filename=filename,
+                content_type=content_type,
+            )
+        else:
+            response = HttpResponse(content_type=content_type)
+            response["X-Accel-Redirect"] = f"/protected-media/{escape_uri_path(media.file.name)}"
+            response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Content-Security-Policy"] = "sandbox; default-src 'none'"
         return response
