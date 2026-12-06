@@ -176,7 +176,33 @@ def test_dec145_renewal_reminder_five_days_before_and_on_the_day(
 
     access = catalog_access_for(approved_seller, now)
 
-    assert renewal_reminder(access, now) == expected
+    assert renewal_reminder(approved_seller, access, now) == expected
+
+
+def test_i1_no_renewal_reminder_banner_once_the_next_period_is_already_paid(
+    approved_seller, subscribe, seller_client, admin_user
+):
+    """I1/B2 : la bannière `/seller/access` ne doit pas pousser à payer deux fois si la
+    période suivante est déjà payée (même règle que l'e-mail, via `renewal_reminder`)."""
+    from apps.subscriptions.services import activate_subscription
+
+    now = timezone.now()
+    # Échéance dans 2 jours (cas « soon ») : sans le correctif, la bannière s'afficherait.
+    subscribe(approved_seller, 2, ends_at=now + timedelta(days=2))
+    activate_subscription(
+        approved_seller,
+        admin=admin_user,
+        level=2,
+        months=1,
+        start="after_current",
+        method="wave",
+        reference="WV-NEXT-BANNER",
+    )
+
+    data = seller_client(approved_seller).get("/api/v1/seller/access").json()
+
+    assert data["subscription_state"] == "active"
+    assert data["renewal_reminder"] is None
 
 
 def test_no_renewal_reminder_once_cut(approved_seller, subscribe, seller_client):

@@ -70,7 +70,7 @@ class SellerAccessView(APIView):
                 "grace_until": access.grace_until,
                 "can_order": access.can_order,
                 "reason": access.reason,
-                "renewal_reminder": renewal_reminder(access),
+                "renewal_reminder": renewal_reminder(request.user.seller_profile, access),
                 # DEC-83 : l'encart disparaît au niveau le plus haut (aucun produit nommé).
                 "can_upgrade": access.level is not None
                 and SubscriptionPlan.objects.filter(
@@ -134,7 +134,7 @@ class SellerCheckoutView(APIView):
 
     @extend_schema(
         request=CheckoutSerializer,
-        responses=inline_serializer("Checkout", {"checkout_url": serializers.URLField()}),
+        responses=inline_serializer("CheckoutResponse", {"checkout_url": serializers.URLField()}),
     )
     def post(self, request):
         from apps.subscriptions.online import start_checkout
@@ -268,6 +268,8 @@ class SellerTrainingLinksView(generics.ListAPIView):
     pagination_class = None
 
     def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return TrainingLink.objects.none()
         access = catalog_access_for(self.request.user.seller_profile)
         if access.level is None or access.subscription_state not in ("active", "grace"):
             return TrainingLink.objects.none()

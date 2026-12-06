@@ -65,6 +65,27 @@ def last_paid_subscription(seller: SellerProfile, now: datetime) -> Subscription
     )
 
 
+def latest_paid_period(seller: SellerProfile) -> Subscription | None:
+    """Période payée dont l'échéance (`ends_at`) est la plus lointaine, qu'elle ait déjà
+    commencé ou non (H5, B2/I1). Sert à ancrer un nouveau renouvellement (webhook, admin « à
+    la suite », devis) sur la vraie prochaine échéance, même quand une période est déjà
+    payée en avance pour le même jour. Ne sert jamais à déterminer l'accès au catalogue ou le
+    niveau courant : pour cela, voir `last_paid_subscription`."""
+    return (
+        seller.subscriptions.select_related("plan")
+        .filter(status__in=_PAID_STATUSES, ends_at__isnull=False)
+        .order_by("-ends_at", "-starts_at")
+        .first()
+    )
+
+
+def has_paid_period_starting_from(seller: SellerProfile, from_when: datetime) -> bool:
+    """Vrai si une période payée commence à `from_when` ou après (I1) : le rappel d'échéance
+    ne doit pas s'afficher ni s'envoyer si le renouvellement suivant est déjà payé, même s'il
+    commence dans le futur."""
+    return seller.subscriptions.filter(status__in=_PAID_STATUSES, starts_at__gte=from_when).exists()
+
+
 def plan_covers(plan: SubscriptionPlan, commission_xof: int) -> bool:
     """DEC-136 : le niveau voit cette commission (strictement sous son seuil, ou sans seuil)."""
     return plan.commission_below_xof is None or commission_xof < plan.commission_below_xof
@@ -156,17 +177,26 @@ def catalog_access_for(seller: SellerProfile, now: datetime | None = None) -> Ca
 RENEWAL_REMINDER_DAYS = 5  # DEC-145 (remplace les 2 jours de DEC-120)
 
 
-def renewal_reminder(access: CatalogAccess, now: datetime | None = None) -> str | None:
+def renewal_reminder(
+    seller: SellerProfile, access: CatalogAccess, now: datetime | None = None
+) -> str | None:
     """DEC-145 : rappel 5 jours avant l'échéance (« soon ») et le jour même (« today »).
 
     Compté en jours du calendrier local. Rien pendant la grâce ou après (autres bannières).
+    I1/B2 : rien non plus si une période payée commence déjà à cette échéance ou après
+    (sinon le rappel pousse vers le double paiement B2) — même règle pour la bannière
+    (`SellerAccessView`) et l'e-mail (`send_renewal_reminders`), via ce seul endroit.
     """
     if access.subscription_state != "active" or access.ends_at is None:
         return None
     today = timezone.localdate(now or timezone.now())
     days_left = (timezone.localdate(access.ends_at) - today).days
     if days_left == 0:
-        return "today"
-    if 0 < days_left <= RENEWAL_REMINDER_DAYS:
-        return "soon"
-    return None
+        kind = "today"
+    elif 0 < days_left <= RENEWAL_REMINDER_DAYS:
+        kind = "soon"
+    else:
+        return None
+    if has_paid_period_starting_from(seller, access.ends_at):
+        return None
+    return kind

@@ -15,7 +15,7 @@ from apps.accounts.models import SellerProfile
 from apps.audit.services import record
 from apps.core.working_time import add_months
 from apps.subscriptions.models import Subscription, SubscriptionPayment, SubscriptionPlan
-from apps.subscriptions.selectors import GRACE_PERIOD, last_paid_subscription
+from apps.subscriptions.selectors import GRACE_PERIOD, last_paid_subscription, latest_paid_period
 
 METHODS = ("wave", "orange_money", "cash")
 MAX_MONTHS = 12
@@ -64,7 +64,10 @@ def activate_subscription(
                 )
             # « À la suite » : exactement à la fin de la période précédente, même pendant
             # la grâce. Pour ne pas faire payer ces jours-là, l'admin choisit « aujourd'hui ».
-            starts_at = current.ends_at
+            # B2/H5 : ancré sur la période payée la plus lointaine (pas sur « current », qui
+            # peut être une période plus ancienne déjà dépassée par un paiement en avance).
+            anchor = latest_paid_period(seller)
+            starts_at = anchor.ends_at if anchor is not None else current.ends_at
         elif start == "upgrade":
             from apps.subscriptions.proration import upgrade_amount
 

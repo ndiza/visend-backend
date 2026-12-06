@@ -28,6 +28,7 @@ from apps.integrations import bictorys, saspay
 from apps.integrations.models import ProviderEvent
 from apps.subscriptions.models import Subscription, SubscriptionPayment, SubscriptionPlan
 from apps.subscriptions.proration import UPGRADE, live_subscription, quote
+from apps.subscriptions.selectors import latest_paid_period
 from apps.subscriptions.services import SubscriptionError
 from apps.subscriptions.welcome import schedule_welcome_email
 
@@ -239,7 +240,11 @@ def _activate(reference: str, *, provider: str, method: str, check=None) -> str:
             starts_at, ends_at = now, subscription.ends_at
         else:
             continues = current is not None and subscription.plan_id <= current.plan_id
-            starts_at = current.ends_at if continues else now
+            # B2/H5 : ancré sur la période payée la plus lointaine (pas sur « current », qui
+            # peut être une période plus ancienne déjà dépassée par un renouvellement payé en
+            # avance), sinon un deuxième paiement le même jour recrée la même période.
+            anchor = latest_paid_period(seller) if continues else None
+            starts_at = anchor.ends_at if anchor is not None else now
             ends_at = add_months(starts_at, 1)
         Subscription.objects.filter(seller=seller, status=Subscription.Status.ACTIVE).update(
             status=Subscription.Status.EXPIRED

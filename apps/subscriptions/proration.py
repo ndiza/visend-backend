@@ -16,7 +16,7 @@ from datetime import datetime
 from apps.accounts.models import SellerProfile
 from apps.core.working_time import add_months
 from apps.subscriptions.models import Subscription, SubscriptionPlan
-from apps.subscriptions.selectors import last_paid_subscription
+from apps.subscriptions.selectors import last_paid_subscription, latest_paid_period
 
 NEW, RENEW, UPGRADE, DOWNGRADE = "new", "renew", "upgrade", "downgrade"
 
@@ -60,13 +60,18 @@ def quote(seller: SellerProfile, plan: SubscriptionPlan, now: datetime) -> Quote
     current_level = current.plan_id
     if plan.level <= current_level:
         kind = RENEW if plan.level == current_level else DOWNGRADE
+        # B2/H5 : on part de la période payée la plus lointaine, pas forcément « current »
+        # (qui peut être une période plus ancienne si la suivante, déjà payée, commence dans
+        # le futur) — sinon un second renouvellement le même jour recrée la même période.
+        anchor = latest_paid_period(seller)
+        anchor_ends_at = anchor.ends_at if anchor is not None else current.ends_at
         return Quote(
             plan.level,
             kind,
             plan.price_xof,
             plan.price_xof,
-            current.ends_at,
-            add_months(current.ends_at, 1),
+            anchor_ends_at,
+            add_months(anchor_ends_at, 1),
         )
     diff = plan.price_xof - current.plan.price_xof
     amount = upgrade_amount(diff, now, current.ends_at)

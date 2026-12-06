@@ -46,7 +46,9 @@ def send_renewal_reminders(now: datetime | None = None) -> int:
     )
     for seller in sellers:
         access = catalog_access_for(seller, now)
-        kind = renewal_reminder(access, now)
+        # I1/B2 : `renewal_reminder` filtre déjà le cas où une période payée commence à
+        # cette échéance ou après (même règle que la bannière `SellerAccessView`).
+        kind = renewal_reminder(seller, access, now)
         if kind is None or seller.status == SellerProfile.Status.SUSPENDED:
             continue
         due_date = timezone.localdate(access.ends_at)
