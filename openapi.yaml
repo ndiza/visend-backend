@@ -3727,7 +3727,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Checkout'
+                $ref: '#/components/schemas/CheckoutResponse'
           description: ''
   /api/v1/seller/subscriptions/options:
     get:
@@ -3939,7 +3939,7 @@ components:
           type: string
           readOnly: true
         reason:
-          $ref: '#/components/schemas/Reason2c1Enum'
+          $ref: '#/components/schemas/DisputeReasonEnum'
         reason_label:
           type: string
           readOnly: true
@@ -3947,7 +3947,7 @@ components:
           type: string
           maxLength: 1000
         status:
-          $ref: '#/components/schemas/Status2ecEnum'
+          $ref: '#/components/schemas/DisputeStatusEnum'
         status_label:
           type: string
           readOnly: true
@@ -4633,6 +4633,14 @@ components:
           minimum: 1
       required:
       - level
+    CheckoutResponse:
+      type: object
+      properties:
+        checkout_url:
+          type: string
+          format: uri
+      required:
+      - checkout_url
     ChoiceEnum:
       enum:
       - send_rest
@@ -4908,7 +4916,7 @@ components:
           type: string
           readOnly: true
         reason:
-          $ref: '#/components/schemas/Reason2c1Enum'
+          $ref: '#/components/schemas/DisputeReasonEnum'
         reason_label:
           type: string
           readOnly: true
@@ -4916,7 +4924,7 @@ components:
           type: string
           maxLength: 1000
         status:
-          $ref: '#/components/schemas/Status2ecEnum'
+          $ref: '#/components/schemas/DisputeStatusEnum'
         status_label:
           type: string
           readOnly: true
@@ -4940,6 +4948,30 @@ components:
       - reason
       - reason_label
       - status_label
+    DisputeReasonEnum:
+      enum:
+      - not_delivered
+      - damaged
+      - wrong_item
+      - commission
+      - other
+      type: string
+      description: |-
+        * `not_delivered` - Colis non livré
+        * `damaged` - Produit abîmé ou défectueux
+        * `wrong_item` - Mauvais produit livré
+        * `commission` - Problème de commission
+        * `other` - Autre
+    DisputeStatusEnum:
+      enum:
+      - open
+      - resolved
+      - rejected
+      type: string
+      description: |-
+        * `open` - En cours
+        * `resolved` - Résolu
+        * `rejected` - Refusé
     GlobalJournalEntry:
       type: object
       description: Une ligne de l'historique (DEC-97).
@@ -5147,7 +5179,7 @@ components:
       type: object
       properties:
         wallet:
-          $ref: '#/components/schemas/MobilePaymentWalletEnum'
+          $ref: '#/components/schemas/PayoutWalletEnum'
         provider_reference:
           type: string
           maxLength: 128
@@ -5158,14 +5190,6 @@ components:
       - amount_xof
       - provider_reference
       - wallet
-    MobilePaymentWalletEnum:
-      enum:
-      - wave
-      - orange_money
-      type: string
-      description: |-
-        * `wave` - wave
-        * `orange_money` - orange_money
     NullEnum:
       enum:
       - null
@@ -5858,7 +5882,7 @@ components:
       type: object
       properties:
         wallet:
-          $ref: '#/components/schemas/Wallet018Enum'
+          $ref: '#/components/schemas/PayoutWalletEnum'
         phone:
           type: string
           maxLength: 30
@@ -5999,20 +6023,6 @@ components:
           maxLength: 500
       required:
       - reason
-    Reason2c1Enum:
-      enum:
-      - not_delivered
-      - damaged
-      - wrong_item
-      - commission
-      - other
-      type: string
-      description: |-
-        * `not_delivered` - Colis non livré
-        * `damaged` - Produit abîmé ou défectueux
-        * `wrong_item` - Mauvais produit livré
-        * `commission` - Problème de commission
-        * `other` - Autre
     ReceivingAccounts:
       type: object
       properties:
@@ -6655,30 +6665,6 @@ components:
         * `now` - now
         * `after_current` - after_current
         * `upgrade` - upgrade
-    StateEnum:
-      enum:
-      - none
-      - trial
-      - active
-      - grace
-      - expired
-      type: string
-      description: |-
-        * `none` - none
-        * `trial` - trial
-        * `active` - active
-        * `grace` - grace
-        * `expired` - expired
-    Status2ecEnum:
-      enum:
-      - open
-      - resolved
-      - rejected
-      type: string
-      description: |-
-        * `open` - En cours
-        * `resolved` - Résolu
-        * `rejected` - Refusé
     StockInput:
       type: object
       properties:
@@ -6764,7 +6750,7 @@ components:
           type: integer
           nullable: true
         state:
-          $ref: '#/components/schemas/StateEnum'
+          $ref: '#/components/schemas/SubscriptionStateEnum'
         ends_at:
           type: string
           format: date-time
@@ -6867,14 +6853,6 @@ components:
       - payout_account_name
       - payout_phone
       - payout_wallet
-    Wallet018Enum:
-      enum:
-      - wave
-      - orange_money
-      type: string
-      description: |-
-        * `wave` - Wave
-        * `orange_money` - Orange Money
     _Expiring:
       type: object
       properties:

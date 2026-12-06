@@ -14,6 +14,7 @@ from rest_framework import mixins, serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from apps.accounts.models import SellerProfile
 from apps.audit.api import JournalEntrySerializer
 from apps.audit.selectors import journal_for
 from apps.audit.services import record
@@ -158,7 +159,9 @@ class DeliverySerializer(serializers.Serializer):
 
 
 class MobilePaymentSerializer(serializers.Serializer):
-    wallet = serializers.ChoiceField(["wave", "orange_money"])
+    # Mêmes choix que SellerProfile.PayoutWallet (B9 : même nom de composant OpenAPI qu'un
+    # seul portefeuille, pas deux enums différents pour les mêmes valeurs).
+    wallet = serializers.ChoiceField(SellerProfile.PayoutWallet.choices)
     provider_reference = serializers.CharField(max_length=128)
     amount_xof = serializers.IntegerField(min_value=1)
 

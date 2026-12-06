@@ -31,10 +31,17 @@ check-migrations: ## Échoue si une migration manque
 	$(COMPOSE) run --rm tests python manage.py makemigrations --check --dry-run
 
 check-deploy: ## Contrôles de sécurité Django des réglages de production
+	# B9 : EMAIL_HOST/FRONTEND_URL sont des valeurs factices locales (domaine .example,
+	# réservé à la documentation par la RFC 2606 : jamais un vrai domaine), seulement pour
+	# que cette commande ressemble à un environnement de production configuré (sinon
+	# visend.W001/W002 s'affichent, mais pas pour une vraie faute de l'environnement réel :
+	# voir apps/integrations/tests/test_deploy_check_no_warnings.py).
 	$(COMPOSE) run --rm \
 		-e DJANGO_SETTINGS_MODULE=config.settings.production \
 		-e DJANGO_ALLOWED_HOSTS=visend.example \
 		-e DJANGO_SECRET_KEY=$$(head -c 48 /dev/urandom | base64 | tr -d '/+=\n') \
+		-e EMAIL_HOST=smtp-relay.brevo.com \
+		-e FRONTEND_URL=https://accessdigitalgroupe.example \
 		tests python manage.py check --deploy --fail-level WARNING
 
 schema: ## Régénère et valide openapi.yaml (contrat d'API, ADR-0011)

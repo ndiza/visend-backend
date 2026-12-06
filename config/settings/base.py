@@ -147,12 +147,19 @@ SPECTACULAR_SETTINGS = {
         "OrderStatusEnum": "apps.orders.models.Order.Status",
         "MediaKindEnum": "apps.catalog.models.ProductMedia.Kind",
         "StockMovementKindEnum": [("entry", "Entrée en stock"), ("correction", "Correction")],
+        # B9 : "trial" ajouté (oublié jusque là), sinon ce nom ne correspond à aucun des
+        # champs "subscription_state"/"state" réels (5 valeurs), qui se retrouvaient alors
+        # nommés automatiquement "StateEnum" au lieu de ce nom explicite.
         "SubscriptionStateEnum": [
             ("none", "none"),
+            ("trial", "trial"),
             ("active", "active"),
             ("grace", "grace"),
             ("expired", "expired"),
         ],
+        "PayoutWalletEnum": "apps.accounts.models.SellerProfile.PayoutWallet",
+        "DisputeReasonEnum": "apps.orders.models.Dispute.Reason",
+        "DisputeStatusEnum": "apps.orders.models.Dispute.Status",
     },
 }
 
