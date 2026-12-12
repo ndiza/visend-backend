@@ -108,7 +108,8 @@ class AdminSellerSubscriptionsView(APIView):
         try:
             activate_subscription(seller, admin=request.user, **payload.validated_data)
         except SubscriptionError as exc:
-            return error_response(request, 400, exc.code, exc.message, exc.details)
+            code = 409 if exc.code == "payment_pending" else 400
+            return error_response(request, code, exc.code, exc.message, exc.details)
         return Response(self._body(seller), status=status.HTTP_201_CREATED)
 
 

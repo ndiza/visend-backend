@@ -250,15 +250,21 @@ def test_B1_a_stale_renewal_quote_does_not_erase_a_meanwhile_confirmed_upgrade(
     assert pending.quoted_kind == "renew"
     assert pending.quoted_current_level == 2
 
-    upgraded = activate_subscription(
-        approved_seller,
-        admin=admin_user,
-        level=3,
-        months=1,
-        start="now",
-        method="wave",
-        reference="WV-MEANTIME",
-    )
+    # DEC-166 (choix C) bloque désormais ce croisement à l'admin. Le cas reste possible pour un
+    # paiement ouvert avant la mise en ligne de DEC-166 : on contourne le blocage pour vérifier
+    # que le filet de sécurité B1 tient toujours.
+    from unittest import mock
+
+    with mock.patch("apps.subscriptions.services.has_pending_payment", return_value=False):
+        upgraded = activate_subscription(
+            approved_seller,
+            admin=admin_user,
+            level=3,
+            months=1,
+            start="now",
+            method="wave",
+            reference="WV-MEANTIME",
+        )
 
     _notify(_paid(payment.provider_reference, amount=payment.amount_xof, event="evt-stale"))
 

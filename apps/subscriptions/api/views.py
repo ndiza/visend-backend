@@ -145,7 +145,7 @@ class SellerCheckoutView(APIView):
         try:
             link = start_checkout(request.user.seller_profile, payload.validated_data["level"])
         except SubscriptionError as exc:
-            code = 503 if exc.code == "online_payment_unavailable" else 400
+            code = {"online_payment_unavailable": 503, "payment_pending": 409}.get(exc.code, 400)
             return error_response(request, code, exc.code, exc.message, exc.details)
         return Response({"checkout_url": link}, status=201)
 

@@ -44,7 +44,7 @@ from apps.subscriptions.periods import (
     plan_period,
     quote,
 )
-from apps.subscriptions.services import SubscriptionError
+from apps.subscriptions.services import SubscriptionError, has_pending_payment
 from apps.subscriptions.welcome import schedule_welcome_email
 
 PROVIDER = "bictorys"  # nom historique, gardé pour les paiements Bictorys
@@ -73,11 +73,25 @@ def start_checkout(seller: SellerProfile, level: int) -> str:
         raise SubscriptionError(
             "online_payment_unavailable", "Le paiement en ligne n'est pas encore disponible."
         )
-    offer = quote(seller, plan, timezone.now())
+    now = timezone.now()
+    if provider == SASPAY and has_pending_payment(seller, now):
+        # DEC-166 : relit d'abord chez SasPay, pour qu'une session expirée ou payée entre-temps
+        # ne bloque pas le vendeur (appel réseau hors transaction).
+        reconcile_saspay(seller)
+    offer = quote(seller, plan, now)
     if offer.amount_due_xof <= 0:
         raise SubscriptionError("unknown_level", "Ce changement de niveau n'est pas possible.")
     reference = str(uuid.uuid4())
     with transaction.atomic():
+        # DEC-166 (PD-64, choix C) : un seul paiement en attente à la fois par vendeur. Le
+        # verrou sur le vendeur empêche deux demandes simultanées de passer toutes les deux.
+        SellerProfile.objects.select_for_update().filter(pk=seller.pk).first()
+        if has_pending_payment(seller, now):
+            raise SubscriptionError(
+                "payment_pending",
+                "Un paiement d'abonnement est déjà en cours. Terminez-le sur la page de "
+                "paiement ou attendez son expiration avant d'en lancer un autre.",
+            )
         subscription = Subscription.objects.create(
             seller=seller,
             plan=plan,
