@@ -14,7 +14,7 @@ from apps.orders.models import Order
 from apps.orders.services import CustomerInfo, OrderError, OrderLineRequest, create_order
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_two_sellers_cannot_both_get_the_last_unit(make_ordering_seller, dakar):
     product = Product.objects.create(
         name="Dernière montre",

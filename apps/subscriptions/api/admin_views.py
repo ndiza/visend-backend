@@ -11,7 +11,7 @@ from apps.core.exceptions import error_response
 from apps.core.permissions import IsAdminRole
 from apps.subscriptions.api.views import QuoteSerializer
 from apps.subscriptions.models import Subscription, SubscriptionPlan, TrainingLink
-from apps.subscriptions.proration import quotes_for
+from apps.subscriptions.periods import quotes_for
 from apps.subscriptions.selectors import catalog_access_for
 from apps.subscriptions.services import METHODS, SubscriptionError, activate_subscription
 
@@ -28,7 +28,16 @@ class SubscriptionRowSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Subscription
-        fields = ["level", "price_xof", "starts_at", "ends_at", "status", "created_at", "payments"]
+        fields = [
+            "level",
+            "price_xof",
+            "starts_at",
+            "ends_at",
+            "status",
+            "replaced_at",
+            "created_at",
+            "payments",
+        ]
 
     def get_payments(self, sub) -> list[dict]:
         return [
@@ -45,7 +54,7 @@ class SubscriptionRowSerializer(serializers.ModelSerializer):
 class ActivateSerializer(serializers.Serializer):
     level = serializers.IntegerField()
     months = serializers.IntegerField(min_value=1, max_value=12)
-    start = serializers.ChoiceField(["now", "after_current", "upgrade"])
+    start = serializers.ChoiceField(["now", "after_current"])
     method = serializers.ChoiceField(list(METHODS))
     reference = serializers.CharField(max_length=128)
 
@@ -78,7 +87,7 @@ class AdminSellerSubscriptionsView(APIView):
                 "grace_until": access.grace_until,
             },
             "history": SubscriptionRowSerializer(history, many=True).data,
-            # DEC-130 : prix de chaque niveau pour ce vendeur (montée au prorata).
+            # DEC-161 : prix de chaque niveau pour ce vendeur, toujours le prix plein.
             "options": QuoteSerializer(quotes_for(seller, timezone.now()), many=True).data,
         }
 

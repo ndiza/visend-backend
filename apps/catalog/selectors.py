@@ -40,12 +40,3 @@ def visible_media_for(
         product__public_id=product_public_id,
         product__in=visible_products_for(seller),
     )
-
-
-def public_preview_products():
-    """DEC-81 : produits publiés que l'admin a cochés pour la page publique."""
-    from apps.catalog.models import Product
-
-    return Product.objects.filter(status=Product.Status.PUBLISHED, in_public_preview=True).order_by(
-        "commission_xof", "name"
-    )

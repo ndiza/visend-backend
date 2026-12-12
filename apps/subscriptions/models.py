@@ -46,6 +46,9 @@ class Subscription(TimeStampedModel):
         ACTIVE = "active", "Active"
         EXPIRED = "expired", "Expirée"
         CANCELLED = "cancelled", "Annulée"
+        # DEC-161, DEC-165 (1) : période payée mais remplacée par un changement de niveau
+        # (jours restants perdus, y compris un mois déjà payé d'avance). Jamais réécrite.
+        REPLACED = "replaced", "Remplacée"
 
     seller = models.ForeignKey(
         SellerProfile, on_delete=models.PROTECT, related_name="subscriptions"
@@ -56,11 +59,18 @@ class Subscription(TimeStampedModel):
     starts_at = models.DateTimeField(null=True, blank=True)
     ends_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    # DEC-165 (1) : instant du changement de niveau qui a remplacé cette période (H-13).
+    replaced_at = models.DateTimeField(null=True, blank=True)
+    # B1 (relecture) : devis mémorisé au paiement en ligne (``periods.quote``), pour détecter
+    # à la confirmation un changement d'état survenu entre-temps (ex. une autre montée de
+    # niveau confirmée pendant que ce paiement était en attente). Vide hors paiement en ligne.
+    quoted_kind = models.CharField(max_length=10, blank=True)
+    quoted_current_level = models.PositiveSmallIntegerField(null=True, blank=True)
 
     class Meta:
         constraints = [
             models.CheckConstraint(
-                condition=Q(status__in=["pending", "active", "expired", "cancelled"]),
+                condition=Q(status__in=["pending", "active", "expired", "cancelled", "replaced"]),
                 name="subscription_status_valid",
             ),
             models.CheckConstraint(
@@ -72,7 +82,13 @@ class Subscription(TimeStampedModel):
                 | Q(ends_at__gt=models.F("starts_at")),
                 name="subscription_period_ordered",
             ),
-            # Un seul abonnement actif par vendeur.
+            models.CheckConstraint(
+                condition=~Q(status="replaced") | Q(replaced_at__isnull=False),
+                name="subscription_replaced_has_date",
+            ),
+            # Un seul abonnement « actif » à la fois (restauré : la coexistence d'une période
+            # en cours et d'une période payée d'avance se fait en gardant l'ancienne « active »
+            # EXPIRED tant que la nouvelle n'est pas confirmée — jamais deux ACTIVE ensemble).
             models.UniqueConstraint(
                 fields=["seller"],
                 condition=Q(status="active"),

@@ -18,7 +18,11 @@ from apps.subscriptions.models import Subscription
 
 logger = logging.getLogger("visend.welcome")
 
-_PAID = (Subscription.Status.ACTIVE, Subscription.Status.EXPIRED)
+# I-mineur (relecture) : compte aussi `replaced` (DEC-165 (1)). Une période remplacée par un
+# changement de niveau a bien été activée une fois : l'exclure ferait artificiellement
+# retomber le compte à 1 pour un vendeur dont la toute première période a été remplacée
+# pendant la grâce, ce qui redéclencherait à tort « premier abonnement ».
+_PAID = (Subscription.Status.ACTIVE, Subscription.Status.EXPIRED, Subscription.Status.REPLACED)
 
 
 def is_first_subscription(seller: SellerProfile) -> bool:
@@ -69,9 +73,10 @@ def send_welcome_email(seller_id: int) -> bool:
         "dès maintenant choisir vos produits dans le catalogue, les partager sur WhatsApp et "
         "passer vos commandes.",
         paragraphs=(
-            "Vous vendez sans limite de commandes et sans frais par commande. Nous stockons, "
-            "livrons et encaissons pour vous, et votre commission vous est versée 24 h ouvrées "
-            "après la livraison payée.",
+            "Vous vendez sans limite de commandes et sans frais par commande (hors abonnement "
+            "mensuel ; refus hors de Dakar : voir conditions). Nous stockons, livrons et "
+            "encaissons pour vous, et votre commission vous est versée 24 h ouvrées après "
+            "l'encaissement.",
             "Vos formations sont aussi disponibles dès maintenant, dans « Mes formations ».",
         ),
         steps_title="Pour bien démarrer :",

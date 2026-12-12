@@ -24,7 +24,7 @@ from rest_framework.test import APIClient
 from apps.core.working_time import add_months
 from apps.integrations import bictorys
 from apps.subscriptions.models import Subscription, SubscriptionPayment
-from apps.subscriptions.proration import quote
+from apps.subscriptions.periods import quote
 from apps.subscriptions.reminders import send_renewal_reminders
 from apps.subscriptions.selectors import catalog_access_for
 from apps.subscriptions.services import activate_subscription
@@ -202,11 +202,13 @@ def test_I1_01_no_renewal_reminder_once_the_next_period_is_already_paid(
 
 
 @pytest.mark.django_db
-def test_B2_06_upgrade_then_renew_the_same_day_anchors_on_the_upgrade_due_date(
+def test_B2_06_upgrade_then_renew_the_same_day_anchors_on_the_new_level_due_date(
     approved_seller, subscribe, admin_user
 ):
-    """Changement de niveau le même jour que le renouvellement : l'échéance de référence doit
-    rester celle de l'upgrade (qui ne change pas l'échéance), jamais une échéance antérieure."""
+    """DEC-161 : le changement de niveau force `start="now"` et crée sa propre échéance (un
+    mois après la confirmation), sans plus jamais reprendre l'échéance de l'ancien niveau. Un
+    renouvellement le même jour au nouveau niveau doit s'ancrer sur cette nouvelle échéance,
+    jamais sur l'ancienne (régression de l'ancrage B2/H5 sous la nouvelle règle)."""
     current = subscribe(approved_seller, 1)
 
     upgraded = activate_subscription(
@@ -214,16 +216,17 @@ def test_B2_06_upgrade_then_renew_the_same_day_anchors_on_the_upgrade_due_date(
         admin=admin_user,
         level=4,
         months=1,
-        start="upgrade",
+        start="now",
         method="wave",
         reference="WAVE-UP-1",
     )
-    assert upgraded.ends_at == current.ends_at  # l'upgrade ne change pas l'échéance
+    assert upgraded.ends_at == add_months(upgraded.starts_at, 1)
+    assert upgraded.ends_at != current.ends_at  # nouvelle échéance, jamais l'ancienne
 
     offer = quote(approved_seller, upgraded.plan, timezone.now())
 
     assert offer.starts_at == upgraded.ends_at
-    assert offer.starts_at == current.ends_at  # ici, les deux coïncident : pas de régression
+    assert offer.starts_at != current.ends_at
 
 
 @pytest.mark.django_db
@@ -243,14 +246,13 @@ def test_B2_05_non_regression_single_renewal_still_starts_right_after_the_curren
 
 
 @pytest.mark.django_db
-def test_B2_advance_renewal_then_upgrade_keeps_todays_unanchored_behavior(
+def test_DEC165_1_advance_period_same_level_is_replaced_by_a_level_change(
     approved_seller, subscribe, admin_user
 ):
-    """Fige (sans le changer) un comportement actuel, hors périmètre du correctif B2 : un
-    renouvellement payé en avance (« after_current »), suivi d'un « upgrade » le même jour,
-    s'ancre encore sur l'échéance de la période EN COURS, pas sur celle déjà payée en avance.
-    À trancher par le fondateur (question ouverte, pas une règle validée) : ce test évite une
-    régression silencieuse si ce comportement change sans décision explicite."""
+    """DEC-165-1 tranche QB-1 (option (a)) : un renouvellement payé en avance au même niveau
+    (« after_current ») est perdu, comme la période en cours, dès qu'un changement de niveau
+    est confirmé le même jour. Les deux périodes de l'ancien niveau passent `replaced`, et le
+    catalogue reste au nouveau niveau même après l'ancienne échéance (ne redescend jamais)."""
     current = subscribe(approved_seller, 1)
     advance = activate_subscription(
         approved_seller,
@@ -262,18 +264,21 @@ def test_B2_advance_renewal_then_upgrade_keeps_todays_unanchored_behavior(
         reference="WV-ADVANCE",
     )
 
-    upgraded = activate_subscription(
+    activate_subscription(
         approved_seller,
         admin=admin_user,
         level=4,
         months=1,
-        start="upgrade",
+        start="now",
         method="wave",
         reference="WV-UPGRADE",
     )
 
-    assert upgraded.ends_at == current.ends_at  # comportement actuel : pas la période avance
-    assert upgraded.ends_at != advance.ends_at
+    current.refresh_from_db()
+    advance.refresh_from_db()
+    assert current.status == "replaced"
+    assert advance.status == "replaced"
+    assert catalog_access_for(approved_seller, advance.ends_at + timedelta(days=1)).level == 4
 
 
 @pytest.mark.django_db

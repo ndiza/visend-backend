@@ -7,6 +7,7 @@ il est journalisé, et le vendeur peut redemander le lien.
 """
 
 import logging
+import re
 import smtplib
 
 from django.conf import settings
@@ -33,7 +34,11 @@ def send_action_email(
 ) -> bool:
     """Envoie un e-mail avec un bouton d'action. Renvoie False si l'envoi a échoué.
 
-    `paragraphs` (après l'introduction) et `steps` (liste numérotée) sont facultatifs."""
+    `paragraphs` (après l'introduction) et `steps` (liste numérotée) sont facultatifs.
+    Un texte inséré dans `subject` (ex. le nom d'un vendeur) peut contenir des retours à la
+    ligne : ils sont remplacés par une espace pour ne jamais lever `BadHeaderError`
+    (injection d'en-tête) et perdre l'e-mail."""
+    subject = re.sub(r"[\r\n]+", " ", subject).strip()
     body = [intro, *paragraphs]
     if steps:
         body.append("\n".join([steps_title, *(f"{i}. {s}" for i, s in enumerate(steps, 1))]))

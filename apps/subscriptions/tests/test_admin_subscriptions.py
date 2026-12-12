@@ -81,6 +81,26 @@ def test_extending_continues_right_after_the_current_period(admin, approved_sell
     assert catalog_access_for(approved_seller).level == 1
 
 
+def test_I1_after_current_during_grace_still_anchors_on_the_lapsed_due_date(
+    admin, approved_seller, subscribe
+):
+    """I1 (relecture) : pendant la grâce (échéance dépassée, pas encore coupé), « à la suite »
+    doit garder le comportement d'avant `periods.py` — démarrer exactement à l'échéance de la
+    dernière période payée (même si elle est déjà passée), pas « aujourd'hui »."""
+    now = timezone.now()
+    current = subscribe(
+        approved_seller, 1, starts_at=now - timedelta(days=32), ends_at=now - timedelta(days=2)
+    )
+
+    response = _activate(admin, approved_seller, level=1, start="after_current")
+
+    assert response.status_code == 201
+    new = Subscription.objects.filter(seller=approved_seller).order_by("-ends_at").first()
+    assert new.starts_at == current.ends_at  # pas `now`
+    current.refresh_from_db()
+    assert current.status == "expired"
+
+
 def test_dec145_after_the_cut_there_is_nothing_to_extend(admin, approved_seller, subscribe):
     now = timezone.now()
     subscribe(
@@ -137,3 +157,55 @@ def test_a_seller_cannot_activate_a_subscription(approved_seller, seller_client)
 
     assert response.status_code == 403
     assert Subscription.objects.count() == 0
+
+
+# --- DEC-161 : plus de « montée de niveau » au prorata -----------------------------------------
+
+
+def test_L2_B_10_start_upgrade_is_refused(admin, approved_seller, subscribe):
+    subscribe(approved_seller, 1)
+
+    response = _activate(admin, approved_seller, level=3, start="upgrade")
+
+    assert response.status_code == 400
+    assert Subscription.objects.filter(seller=approved_seller, status="active").count() == 1
+
+
+def test_L2_B_11_after_current_with_a_different_level_is_refused(admin, approved_seller, subscribe):
+    subscribe(approved_seller, 1)
+
+    response = _activate(admin, approved_seller, level=3, start="after_current")
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "level_change_starts_now"
+
+
+def test_L2_B_12_after_current_at_the_same_level_still_works(admin, approved_seller, subscribe):
+    now = timezone.now()
+    current = subscribe(
+        approved_seller, 2, starts_at=now - timedelta(days=20), ends_at=now + timedelta(days=10)
+    )
+
+    response = _activate(admin, approved_seller, level=2, start="after_current")
+
+    assert response.status_code == 201
+    new = Subscription.objects.filter(seller=approved_seller).order_by("-ends_at").first()
+    assert new.starts_at == current.ends_at
+
+
+def test_L2_B_13_a_level_change_at_now_pays_the_full_price_and_replaces_the_old_level(
+    admin, approved_seller, subscribe
+):
+    now = timezone.now()
+    current = subscribe(
+        approved_seller, 1, starts_at=now - timedelta(days=16), ends_at=now + timedelta(days=14)
+    )
+
+    response = _activate(admin, approved_seller, level=4, months=1, start="now")
+
+    assert response.status_code == 201
+    created = Subscription.objects.get(seller=approved_seller, status="active")
+    price_level_4 = 24_900
+    assert created.price_xof == price_level_4
+    current.refresh_from_db()
+    assert current.status == "replaced"

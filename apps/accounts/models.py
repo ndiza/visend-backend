@@ -91,6 +91,9 @@ class SellerProfile(PublicIdModel, TimeStampedModel):
     payout_wallet = models.CharField(max_length=16, choices=PayoutWallet.choices, blank=True)
     payout_phone = models.CharField(max_length=20, blank=True)
     payout_account_name = models.CharField(max_length=150, blank=True)
+    # DEC-158 : instant de la dernière confirmation d'un changement de compte de versement.
+    # Vide : premier compte, ou compte déjà enregistré avant ce lot (H-1, H-4) — jamais bloqué.
+    payout_changed_at = models.DateTimeField(null=True, blank=True)
     # DEC-74 : exigé au-delà d'un seuil encore à décider (PD-44).
     ninea = models.CharField(max_length=32, blank=True)
     # PD-22 : données de marque pour les étiquettes, encore à décider.
@@ -146,3 +149,36 @@ class PhoneVerification(models.Model):
 
     def __str__(self):
         return f"Vérification {self.seller_id} ({self.created_at:%Y-%m-%d %H:%M})"
+
+
+class PayoutAccountChange(models.Model):
+    """Demande de changement de compte de versement, confirmée par un code à usage unique
+    envoyé par e-mail (DEC-158). Le code n'est jamais stocké en clair : seule son empreinte
+    (HMAC, propre à cette demande) est conservée."""
+
+    seller = models.ForeignKey(
+        SellerProfile, on_delete=models.CASCADE, related_name="payout_changes"
+    )
+    new_wallet = models.CharField(max_length=16, choices=SellerProfile.PayoutWallet.choices)
+    new_phone = models.CharField(max_length=20)
+    new_account_name = models.CharField(max_length=150)
+    code_hash = models.CharField(max_length=128, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    code_sent_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    consumed_at = models.DateTimeField(null=True, blank=True)  # confirmé
+    invalidated_at = models.DateTimeField(null=True, blank=True)  # trop d'essais, ou remplacée
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["seller"],
+                condition=Q(consumed_at__isnull=True, invalidated_at__isnull=True),
+                name="payout_change_one_open_per_seller",
+            ),
+        ]
+        indexes = [models.Index(fields=["seller", "-created_at"], name="payout_change_recent_idx")]
+
+    def __str__(self):
+        return f"Changement de versement {self.seller_id} ({self.created_at:%Y-%m-%d %H:%M})"

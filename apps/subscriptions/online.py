@@ -1,16 +1,25 @@
 """Paiement en ligne des abonnements (DEC-124 Bictorys, DEC-133 SasPay).
 
 Le prestataire actif est choisi par PAYMENT_PROVIDER (« bictorys » ou « saspay »).
-1. Le vendeur choisit un niveau : on crée un abonnement « en attente » et son paiement
-   « en attente », puis la page de paiement du prestataire (Wave, Orange Money, carte).
+1. Le vendeur choisit un niveau : on crée un abonnement « en attente » (sans échéance,
+   DEC-161) et son paiement « en attente », puis la page de paiement du prestataire (Wave,
+   Orange Money, carte).
 2. Le prestataire nous avise (webhook authentifié, enregistré une seule fois) :
    - Bictorys : montant et devise de l'avis recontrôlés, puis activation ;
    - SasPay : l'avis n'est qu'un signal ; l'état de chaque paiement en attente est relu chez
      SasPay avec notre clé (source de vérité) avant activation.
-   - Même niveau ou niveau inférieur à un abonnement en cours : il démarre à la fin de
-     celui-ci (DEC-130 : la descente prend effet à l'échéance).
-   - Niveau supérieur : tout de suite, jusqu'à la même échéance, au prorata (DEC-130).
-   - Sinon (premier abonnement, abonnement coupé) : un mois, tout de suite.
+   - DEC-161/DEC-165 (1) : même niveau, renouvellement enchaîné à la fin de la période payée
+     la plus lointaine (DEC-124) ; niveau différent, prix plein et effet immédiat, les
+     périodes payées non terminées de l'ancien niveau sont remplacées (``periods.py``) ;
+     sinon (premier abonnement, abonnement coupé), un mois, tout de suite.
+   - H-16 : un paiement « en attente » créé avant la mise en ligne de ce lot, avec une
+     échéance déjà fixée selon l'ancienne règle DEC-130, est activé selon ces termes (branche
+     historique transitoire, supprimée dans une version suivante).
+   - B1 (relecture) : le devis annoncé (type, niveau de départ) est mémorisé sur l'abonnement
+     en attente. Si l'état a changé entre le devis et la confirmation (ex. une autre montée de
+     niveau confirmée pendant que ce lien de paiement attendait), et que le calcul à jour
+     remplacerait une période que le devis n'annonçait pas, rien n'est remplacé : l'argent est
+     pris, la demande est annulée, l'admin est prévenu (même schéma que `upgrade_too_late`).
 Le retour du navigateur n'active jamais rien (il peut être falsifié).
 """
 
@@ -23,12 +32,18 @@ from django.utils import timezone
 
 from apps.accounts.models import SellerProfile
 from apps.audit.services import record
-from apps.core.working_time import add_months
 from apps.integrations import bictorys, saspay
+from apps.integrations.email import send_action_email
 from apps.integrations.models import ProviderEvent
 from apps.subscriptions.models import Subscription, SubscriptionPayment, SubscriptionPlan
-from apps.subscriptions.proration import UPGRADE, live_subscription, quote
-from apps.subscriptions.selectors import latest_paid_period
+from apps.subscriptions.periods import (
+    DOWNGRADE,
+    UPGRADE,
+    apply_period,
+    current_for_planning,
+    plan_period,
+    quote,
+)
 from apps.subscriptions.services import SubscriptionError
 from apps.subscriptions.welcome import schedule_welcome_email
 
@@ -68,9 +83,11 @@ def start_checkout(seller: SellerProfile, level: int) -> str:
             plan=plan,
             price_xof=offer.amount_due_xof,
             status=Subscription.Status.PENDING,
-            # Montée de niveau : l'échéance est fixée dès maintenant (celle de la période en
-            # cours) ; le début sera l'instant du paiement confirmé.
-            ends_at=offer.ends_at if offer.kind == UPGRADE else None,
+            # DEC-161 : plus d'échéance fixée au départ, quel que soit le type de changement.
+            # Le début et la fin de la période se déterminent à la confirmation (H-14).
+            # B1 : devis mémorisé pour détecter un état différent à la confirmation.
+            quoted_kind=offer.kind,
+            quoted_current_level=offer.current_level,
         )
         payment = SubscriptionPayment.objects.create(
             subscription=subscription,
@@ -183,7 +200,8 @@ def reconcile_saspay(seller: SellerProfile | None = None) -> list[str]:
     if seller is not None:
         pending = pending.filter(subscription__seller=seller)
     outcomes = []
-    for reference in pending.values_list("provider_reference", flat=True)[:50]:
+    references = pending.order_by("created_at").values_list("provider_reference", flat=True)[:50]
+    for reference in references:
         try:
             state = saspay.session_status(reference)
         except saspay.SaspayUnavailableError:
@@ -191,10 +209,16 @@ def reconcile_saspay(seller: SellerProfile | None = None) -> list[str]:
             continue
         if state["status"] == "PAID" and state["transaction_status"] == "SUCCESS":
             outcomes.append(_activate(reference, provider=SASPAY, method=""))
-        elif state["status"] in ("EXPIRED", "CANCELLED") or state["transaction_status"] in (
-            "FAILED",
-            "CANCELLED",
-        ):
+        elif state["status"] in ("EXPIRED", "CANCELLED"):
+            # Seul le statut de SESSION (pas `transaction_status`) clôture, et seulement
+            # EXPIRED/CANCELLED : `status == "FAILED"` n'est PAS terminal — constaté en
+            # production le 12/12/2026, la page SasPay propose « Réessayer » sur la même
+            # session même quand l'API renvoie FAILED. Clôturer dans ce cas prendrait le
+            # risque qu'un paiement réussi ensuite sur la même session ne soit jamais
+            # relu (`reconcile_saspay` ne relit que les paiements PENDING, et `_activate`
+            # renverrait `already_processed` sur un paiement déjà FAILED) : l'argent serait
+            # pris sans rien activer. Rester `pending` jusqu'à l'expiration ne coûte que de
+            # l'affichage côté vendeur.
             outcomes.append(
                 "failed" if _close(reference, failed=True, provider=SASPAY) else "unknown"
             )
@@ -203,7 +227,73 @@ def reconcile_saspay(seller: SellerProfile | None = None) -> list[str]:
     return outcomes
 
 
+def _quote_is_stale(subscription: Subscription, seller: SellerProfile, now) -> bool:
+    """B1 : vrai si le devis annoncé au départ (``start_checkout``) n'annonçait pas le
+    remplacement que le calcul à jour exigerait — type ``new``/``renew`` devenu
+    ``upgrade``/``downgrade``, ou niveau de départ différent (une autre montée a été
+    confirmée pendant que ce lien de paiement attendait)."""
+    current_now = current_for_planning(seller, now)
+    origin_level_now = current_now.plan_id if current_now else None
+    quote_announced_replace = subscription.quoted_kind in (UPGRADE, DOWNGRADE)
+    return not quote_announced_replace or subscription.quoted_current_level != origin_level_now
+
+
+def _notify_payment_needs_manual_review(
+    seller: SellerProfile, payment: SubscriptionPayment, subscription: Subscription, reason: str
+) -> None:
+    """I1 (relecture 2/3) : un paiement a été encaissé mais rien n'a pu être activé (``quote_
+    stale`` ou ``upgrade_too_late``). L'argent n'est jamais laissé sans suite : un e-mail part
+    à chaque compte admin actif (montant, vendeur, référence, raison, à rembourser ou à
+    régulariser à la main) et un e-mail part au vendeur (paiement reçu, sans détail interne).
+    Un échec d'envoi ne bloque jamais l'activation déjà décidée : seulement journalisé."""
+    from django.contrib.auth import get_user_model
+
+    amount = payment.amount_xof
+    admins = get_user_model().objects.filter(role="admin", is_active=True).exclude(email="")
+    for admin in admins:
+        sent = send_action_email(
+            to=admin.email,
+            subject=f"Paiement à régulariser : {seller.full_name}",
+            greeting="Bonjour,",
+            intro=(
+                f"Un paiement de {amount} F CFA a été encaissé pour {seller.full_name} "
+                f"(référence {payment.provider_reference}) mais n'a pas pu être activé : "
+                f"{reason}."
+            ),
+            action_label="Ouvrir la fiche du vendeur",
+            link=f"{settings.FRONTEND_URL}/admin/vendeurs/{seller.public_id}",
+            outro="À rembourser ou à régulariser à la main.",
+        )
+        if not sent:
+            record(
+                None,
+                "subscription.manual_review_alert_failed",
+                seller,
+                after={"to": "admin", "admin_id": admin.pk},
+            )
+    if seller.user.email:
+        sent = send_action_email(
+            to=seller.user.email,
+            subject="Votre paiement a bien été reçu",
+            greeting="Bonjour,",
+            intro=(
+                f"Votre paiement de {amount} F CFA a bien été reçu ; l'équipe Access Digital "
+                "Groupe vous contacte pour le régulariser."
+            ),
+            action_label="Ouvrir mon espace",
+            link=f"{settings.FRONTEND_URL}/app/abonnement",
+            outro="Une question ? Écrivez-nous sur WhatsApp depuis votre espace.",
+        )
+        if not sent:
+            record(None, "subscription.manual_review_alert_failed", seller, after={"to": "seller"})
+
+
 def _activate(reference: str, *, provider: str, method: str, check=None) -> str:
+    # I1 (relecture 2/3) : si l'activation est abandonnée alors que l'argent est pris
+    # (``quote_stale``/``upgrade_too_late``), des e-mails partent après la transaction
+    # (jamais depuis l'intérieur : un échec d'envoi ne doit jamais annuler ce qui a déjà été
+    # décidé). ``needs_review`` porte le vendeur, le paiement et la raison à notifier.
+    needs_review: tuple | None = None
     with transaction.atomic():
         payment = (
             SubscriptionPayment.objects.select_for_update()
@@ -220,9 +310,10 @@ def _activate(reference: str, *, provider: str, method: str, check=None) -> str:
         subscription = payment.subscription
         seller = SellerProfile.objects.select_for_update().get(pk=subscription.seller_id)
         now = timezone.now()
-        current = live_subscription(seller, now)
-        is_upgrade = subscription.ends_at is not None  # fixée au départ (DEC-130)
-        if is_upgrade:
+        plan = subscription.plan
+        is_legacy_upgrade = subscription.ends_at is not None  # H-16 : fixée au départ (DEC-130)
+        outcome = "activated"
+        if is_legacy_upgrade:
             if subscription.ends_at <= now:
                 # Payé après l'échéance visée : rien n'est activé, l'admin tranche (journal).
                 payment.status = SubscriptionPayment.Status.SUCCEEDED
@@ -236,52 +327,101 @@ def _activate(reference: str, *, provider: str, method: str, check=None) -> str:
                     seller,
                     after={"level": subscription.plan_id, "amount_xof": payment.amount_xof},
                 )
-                return "upgrade_too_late"
-            starts_at, ends_at = now, subscription.ends_at
+                outcome = "upgrade_too_late"
+                needs_review = (
+                    seller,
+                    payment,
+                    subscription,
+                    "le paiement est arrivé après l'échéance de la montée visée",
+                )
+            else:
+                Subscription.objects.filter(
+                    seller=seller, status=Subscription.Status.ACTIVE
+                ).update(status=Subscription.Status.EXPIRED)
+                subscription.starts_at = now
+                subscription.status = Subscription.Status.ACTIVE
+                subscription.save(update_fields=["starts_at", "status", "updated_at"])
         else:
-            continues = current is not None and subscription.plan_id <= current.plan_id
-            # B2/H5 : ancré sur la période payée la plus lointaine (pas sur « current », qui
-            # peut être une période plus ancienne déjà dépassée par un renouvellement payé en
-            # avance), sinon un deuxième paiement le même jour recrée la même période.
-            anchor = latest_paid_period(seller) if continues else None
-            starts_at = anchor.ends_at if anchor is not None else now
-            ends_at = add_months(starts_at, 1)
-        Subscription.objects.filter(seller=seller, status=Subscription.Status.ACTIVE).update(
-            status=Subscription.Status.EXPIRED
-        )
-        subscription.starts_at = starts_at
-        subscription.ends_at = ends_at
-        subscription.status = Subscription.Status.ACTIVE
-        subscription.save(update_fields=["starts_at", "ends_at", "status", "updated_at"])
-        payment.status = SubscriptionPayment.Status.SUCCEEDED
-        payment.paid_at = now
-        payment.save(update_fields=["status", "paid_at", "updated_at"])
-        record(
-            None,
-            "subscription.paid_online",
-            seller,
-            after={
-                "level": subscription.plan_id,
-                "starts_at": starts_at.isoformat(),
-                "ends_at": subscription.ends_at.isoformat(),
-                "amount_xof": payment.amount_xof,
-                "provider": provider,
-                "method": method,
-            },
-        )
-        schedule_welcome_email(subscription)  # DEC-157 : premier abonnement seulement
+            # DEC-161/DEC-165 (1) : règle unique, celle que l'admin applique aussi.
+            period = plan_period(seller, plan, now)
+            if period.replaces and _quote_is_stale(subscription, seller, now):
+                # B1 : le devis annoncé au départ (type, niveau de départ) n'annonçait pas ce
+                # remplacement — l'état a changé depuis (ex. une autre montée confirmée
+                # pendant que ce lien de paiement attendait). On ne remplace rien : l'argent
+                # est pris, la demande annulée, l'admin est prévenu (même schéma que
+                # `upgrade_too_late`).
+                payment.status = SubscriptionPayment.Status.SUCCEEDED
+                payment.paid_at = now
+                payment.save(update_fields=["status", "paid_at", "updated_at"])
+                subscription.status = Subscription.Status.CANCELLED
+                subscription.save(update_fields=["status", "updated_at"])
+                record(
+                    None,
+                    "subscription.quote_stale_cancelled",
+                    seller,
+                    after={
+                        "quoted_kind": subscription.quoted_kind,
+                        "quoted_current_level": subscription.quoted_current_level,
+                        "level": subscription.plan_id,
+                        "amount_xof": payment.amount_xof,
+                    },
+                )
+                outcome = "quote_stale"
+                needs_review = (
+                    seller,
+                    payment,
+                    subscription,
+                    "le niveau du vendeur a changé entre le devis et la confirmation de ce "
+                    "paiement",
+                )
+            else:
+                apply_period(
+                    seller,
+                    plan,
+                    period,
+                    price_xof=payment.amount_xof,
+                    now=now,
+                    subscription=subscription,
+                )
+        if needs_review is None:
+            payment.status = SubscriptionPayment.Status.SUCCEEDED
+            payment.paid_at = now
+            payment.save(update_fields=["status", "paid_at", "updated_at"])
+            record(
+                None,
+                "subscription.paid_online",
+                seller,
+                after={
+                    "level": subscription.plan_id,
+                    "starts_at": subscription.starts_at.isoformat(),
+                    "ends_at": subscription.ends_at.isoformat(),
+                    "amount_xof": payment.amount_xof,
+                    "provider": provider,
+                    "method": method,
+                },
+            )
+            schedule_welcome_email(subscription)  # DEC-157 : premier abonnement seulement
+    if needs_review is not None:
+        _notify_payment_needs_manual_review(*needs_review)
+        return outcome
     return "activated"
 
 
 def _close(reference: str, *, failed: bool, provider: str = BICTORYS) -> bool:
-    payment = SubscriptionPayment.objects.filter(
-        provider=provider, provider_reference=reference, status=SubscriptionPayment.Status.PENDING
-    ).first()
-    if payment is None:
-        return False
-    payment.status = SubscriptionPayment.Status.FAILED
-    payment.save(update_fields=["status", "updated_at"])
-    Subscription.objects.filter(pk=payment.subscription_id).update(
-        status=Subscription.Status.CANCELLED
-    )
+    # Mise à jour conditionnelle atomique (``UPDATE ... WHERE status = pending``) : si
+    # ``_activate`` a déjà réussi entre-temps (webhook, relecture ou synchronisation
+    # concurrents), la condition ne tient plus à l'exécution et aucune ligne n'est touchée
+    # — un paiement déjà réussi n'est jamais reclôturé en échec.
+    with transaction.atomic():
+        updated = SubscriptionPayment.objects.filter(
+            provider=provider,
+            provider_reference=reference,
+            status=SubscriptionPayment.Status.PENDING,
+        ).update(status=SubscriptionPayment.Status.FAILED, updated_at=timezone.now())
+        if not updated:
+            return False
+        subscription_id = SubscriptionPayment.objects.get(
+            provider=provider, provider_reference=reference
+        ).subscription_id
+        Subscription.objects.filter(pk=subscription_id).update(status=Subscription.Status.CANCELLED)
     return True

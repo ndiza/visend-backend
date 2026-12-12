@@ -2913,30 +2913,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/PublicHome'
           description: ''
-  /api/v1/public/products/{public_id}/image:
-    get:
-      operationId: v1_public_products_image_retrieve
-      description: Première photo d'un produit de l'aperçu, affichée dans la page
-        (pas de téléchargement).
-      parameters:
-      - in: path
-        name: public_id
-        schema:
-          type: string
-          format: uuid
-        required: true
-      tags:
-      - v1
-      security:
-      - {}
-      responses:
-        '200':
-          content:
-            image/*:
-              schema:
-                type: string
-                format: binary
-          description: ''
   /api/v1/seller/access:
     get:
       operationId: v1_seller_access_retrieve
@@ -3516,6 +3492,74 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Me'
+          description: ''
+  /api/v1/seller/payout-account/change:
+    post:
+      operationId: v1_seller_payout_account_change_create
+      description: 'DEC-158 : changement d''un compte de versement déjà enregistré
+        (mot de passe puis code).'
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayoutAccountChangeRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PayoutAccountChangeRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PayoutAccountChangeRequest'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutAccountChangeResponse'
+          description: ''
+  /api/v1/seller/payout-account/change/confirm:
+    post:
+      operationId: v1_seller_payout_account_change_confirm_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayoutAccountChangeConfirm'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PayoutAccountChangeConfirm'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PayoutAccountChangeConfirm'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+          description: ''
+  /api/v1/seller/payout-account/change/resend:
+    post:
+      operationId: v1_seller_payout_account_change_resend_create
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutAccountChangeResponse'
           description: ''
   /api/v1/seller/payouts:
     get:
@@ -4208,8 +4252,6 @@ components:
           type: integer
           minimum: 1
           nullable: true
-        in_public_preview:
-          type: boolean
         visible_in_trial:
           type: boolean
         category:
@@ -5743,8 +5785,6 @@ components:
           type: integer
           minimum: 1
           nullable: true
-        in_public_preview:
-          type: boolean
         visible_in_trial:
           type: boolean
         category:
@@ -5851,7 +5891,7 @@ components:
           maxLength: 16
         payout_phone:
           type: string
-          maxLength: 20
+          readOnly: true
         status:
           $ref: '#/components/schemas/PayoutStatusEnum'
         created_at:
@@ -5869,7 +5909,13 @@ components:
         commissions_count:
           type: integer
           readOnly: true
+        account_changed_after_approval:
+          type: boolean
+          readOnly: true
+          description: 'DEC-158 : le compte a changé après la validation de ce versement
+            (Q-3)'
       required:
+      - account_changed_after_approval
       - amount_xof
       - commissions_count
       - created_at
@@ -5893,6 +5939,48 @@ components:
       - account_name
       - phone
       - wallet
+    PayoutAccountChangeConfirm:
+      type: object
+      properties:
+        code:
+          type: string
+          maxLength: 10
+      required:
+      - code
+    PayoutAccountChangeRequest:
+      type: object
+      properties:
+        wallet:
+          $ref: '#/components/schemas/PayoutWalletEnum'
+        phone:
+          type: string
+          maxLength: 30
+        account_name:
+          type: string
+          maxLength: 150
+        password:
+          type: string
+          writeOnly: true
+          maxLength: 128
+      required:
+      - account_name
+      - password
+      - phone
+      - wallet
+    PayoutAccountChangeResponse:
+      type: object
+      properties:
+        changed:
+          type: boolean
+        email_hint:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        resend_after_seconds:
+          type: integer
+      required:
+      - changed
     PayoutCreate:
       type: object
       properties:
@@ -5960,13 +6048,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/_Plan'
-        products:
-          type: array
-          items:
-            $ref: '#/components/schemas/_PreviewProduct'
       required:
       - plans
-      - products
     Quote:
       type: object
       properties:
@@ -5986,6 +6069,15 @@ components:
           type: string
           format: date-time
           nullable: true
+        current_level:
+          type: integer
+          nullable: true
+        lost_until:
+          type: string
+          format: date-time
+          nullable: true
+          description: 'DEC-165 (1) : fin de la période payée la plus lointaine, perdue
+            si confirmé'
         allowed:
           type: boolean
           description: 'DEC-138 : false si descente avant 3 mois'
@@ -5998,9 +6090,11 @@ components:
       - allowed
       - amount_due_xof
       - available_from
+      - current_level
       - ends_at
       - kind
       - level
+      - lost_until
       - monthly_price_xof
       - starts_at
     QuoteKindEnum:
@@ -6169,8 +6263,7 @@ components:
             si livrées
         commission_this_month_xof:
           type: integer
-          description: Commission estimée de ces mêmes commandes (bénéfice estimé
-            du vendeur)
+          description: Commission estimée de ces mêmes commandes
         orders_trend_percent:
           type: integer
           nullable: true
@@ -6502,6 +6595,10 @@ components:
           nullable: true
         status:
           $ref: '#/components/schemas/SellerSubscriptionRowStatusEnum'
+        replaced_at:
+          type: string
+          format: date-time
+          nullable: true
         payments:
           type: array
           items:
@@ -6518,12 +6615,14 @@ components:
       - active
       - expired
       - cancelled
+      - replaced
       type: string
       description: |-
         * `pending` - En attente de paiement
         * `active` - Active
         * `expired` - Expirée
         * `cancelled` - Annulée
+        * `replaced` - Remplacée
     SellerTrainingLink:
       type: object
       properties:
@@ -6659,12 +6758,10 @@ components:
       enum:
       - now
       - after_current
-      - upgrade
       type: string
       description: |-
         * `now` - now
         * `after_current` - after_current
-        * `upgrade` - upgrade
     StockInput:
       type: object
       properties:
@@ -7002,27 +7099,6 @@ components:
       - level
       - min_commission_xof
       - price_xof
-    _PreviewProduct:
-      type: object
-      properties:
-        id:
-          type: string
-          format: uuid
-        name:
-          type: string
-        commission_xof:
-          type: integer
-        required_level:
-          type: integer
-        image_url:
-          type: string
-          nullable: true
-      required:
-      - commission_xof
-      - id
-      - image_url
-      - name
-      - required_level
     _Refusal:
       type: object
       properties:

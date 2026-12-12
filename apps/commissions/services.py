@@ -10,6 +10,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import SellerProfile
+from apps.accounts.selectors import payout_hold_until
 from apps.commissions.models import Commission, Payout, SellerCharge
 from apps.core.working_time import add_working_hours
 from apps.orders.models import Order
@@ -86,6 +87,16 @@ def create_payout(commissions: list[Commission], *, admin) -> Payout:
         if seller.status == SellerProfile.Status.SUSPENDED:
             # DEC-80 : commissions gelées jusqu'à la décision de l'admin (réactivation).
             raise CommissionError("seller_suspended", "Vendeur suspendu : commissions gelées.")
+        now = timezone.now()
+        hold_until = payout_hold_until(seller, now)
+        if hold_until is not None:
+            # DEC-158 : compte de versement modifié il y a moins de 72 h.
+            raise CommissionError(
+                "payout_account_recent_change",
+                "Compte de versement modifié récemment : versement possible à partir du "
+                f"{timezone.localtime(hold_until):%d/%m/%Y à %H:%M}.",
+                {"available_from": hold_until.isoformat()},
+            )
         if any(c.status != Commission.Status.DUE for c in locked):
             raise CommissionError("not_due", "Une des commissions n'est plus à verser.")
         all_due = set(
@@ -120,6 +131,7 @@ def create_payout(commissions: list[Commission], *, admin) -> Payout:
             provider="manual",
             payout_wallet=seller.payout_wallet,
             payout_phone=seller.payout_phone,
+            payout_account_name=seller.payout_account_name,
             approved_by=admin,
         )
         for c in locked:

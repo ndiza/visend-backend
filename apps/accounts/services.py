@@ -26,9 +26,15 @@ from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
-from apps.accounts.models import PhoneVerification, SellerProfile
+from apps.accounts.models import PayoutAccountChange, PhoneVerification, SellerProfile
+from apps.accounts.selectors import (
+    PAYOUT_ACCOUNT_HOLD,
+    payout_change_window_locked_until,
+    payout_password_locked_until,
+)
 from apps.audit.services import record
 from apps.core.file_signatures import looks_like_image
+from apps.core.masking import mask_phone
 from apps.integrations.email import send_action_email
 from apps.integrations.sms import get_sms_sender
 
@@ -194,17 +200,383 @@ def reset_password(uid: str, token: str, password: str):
 
 
 def set_payout_account(seller: SellerProfile, *, wallet: str, phone: str, account_name: str):
+    """DEC-158 : premier compte seulement (jamais enregistré). Un compte déjà renseigné se
+    change par `request_payout_change` (mot de passe puis code).
+
+    Relecture : le profil est verrouillé (``select_for_update``) avant le contrôle « premier
+    compte seulement », pour que deux ``PUT`` simultanés (double clic, deux appareils) ne
+    puissent jamais tous les deux lire « aucun compte encore » et donc tous les deux réussir."""
+    if seller.status == SellerProfile.Status.SUSPENDED:
+        raise AccountError("account_suspended", "Votre compte est suspendu.")
     if wallet not in SellerProfile.PayoutWallet.values:
         raise AccountError("invalid_wallet", "Choisissez Wave ou Orange Money.")
     if not account_name.strip():
         raise AccountError("account_name_required", "Indiquez le nom du titulaire du compte.")
+    normalized_phone = normalize_phone(phone)
+    account_name = account_name.strip()[:150]
+    with transaction.atomic():
+        locked = SellerProfile.objects.select_for_update().get(pk=seller.pk)
+        if locked.payout_wallet or locked.payout_phone:
+            raise AccountError(
+                "payout_change_requires_confirmation",
+                "Un compte existe déjà : confirmez le changement par mot de passe et code.",
+            )
+        locked.payout_wallet = wallet
+        locked.payout_phone = normalized_phone
+        locked.payout_account_name = account_name
+        locked.save(
+            update_fields=["payout_wallet", "payout_phone", "payout_account_name", "updated_at"]
+        )
+    # Reflète aussi le changement sur l'objet `seller` passé par l'appelant : il peut être
+    # une référence déjà en cache ailleurs (ex. `request.user.seller_profile`), lue juste
+    # après par `me_payload` sans nouvelle requête (comportement inchangé pour l'appelant).
     seller.payout_wallet = wallet
-    seller.payout_phone = normalize_phone(phone)
-    seller.payout_account_name = account_name.strip()[:150]
-    seller.save(
-        update_fields=["payout_wallet", "payout_phone", "payout_account_name", "updated_at"]
+    seller.payout_phone = normalized_phone
+    seller.payout_account_name = account_name
+    record(
+        locked.user,
+        "payout_account.set",
+        locked,
+        after={"wallet": wallet, "phone_masked": mask_phone(normalized_phone)},
     )
     return seller
+
+
+# --- Changement d'un compte de versement existant (DEC-158) : mot de passe puis code e-mail ---
+
+_PAYOUT_CODE_SALT = "visend.payout-code"
+
+
+def _hash_payout_code(seller_id: int, request_id: int, code: str) -> str:
+    return salted_hmac(_PAYOUT_CODE_SALT, f"{seller_id}:{request_id}:{code}").hexdigest()
+
+
+def _send_payout_code_email(seller: SellerProfile, code: str) -> bool:
+    minutes = max(1, settings.PAYOUT_CODE_TTL_SECONDS // 60)
+    first_name = (seller.full_name or "").split(" ")[0] or "Bonjour"
+    return send_action_email(
+        to=seller.user.email,
+        subject="Code de confirmation : changement de compte de versement",
+        greeting=f"Bonjour {first_name},",
+        intro=f"Voici votre code de confirmation pour changer votre compte de versement : "
+        f"{code}. Il est valable {minutes} minutes.",
+        action_label="Ouvrir mon compte",
+        link=f"{settings.FRONTEND_URL}/app/compte",
+        outro="Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.",
+    )
+
+
+def _send_security_alert(seller: SellerProfile, *, intro: str) -> None:
+    """E-mail d'alerte générique (verrouillage). Un échec est journalisé, jamais bloquant."""
+    sent = send_action_email(
+        to=seller.user.email,
+        subject="Activité inhabituelle sur votre compte de versement",
+        greeting="Bonjour,",
+        intro=intro,
+        action_label="Ouvrir mon compte",
+        link=f"{settings.FRONTEND_URL}/app/compte",
+        outro="Si ce n'est pas vous, contactez-nous dès que possible.",
+    )
+    if not sent:
+        record(None, "payout_account.alert_failed", seller)
+
+
+def _enforce_payout_change_not_locked(
+    seller: SellerProfile, now, *, include_sent: bool = True
+) -> None:
+    """Devsecops #1 : plafond glissant sur 24 h (codes envoyés + échecs), compté en base. Au
+    premier dépassement détecté, journalise l'événement et alerte le vendeur par e-mail — pas
+    à nouveau pour le même épisode de verrouillage (aucun événement ``locked`` déjà journalisé
+    pour cette même fin de blocage), pour ne pas gonfler le journal ni inonder sa boîte
+    (devsecops, relecture 2/3 puis correction : la fenêtre figée de 1 minute laissait repartir
+    une alerte si les appels bloqués étaient plus espacés, bien que ce soit le même
+    verrouillage).
+
+    ``include_sent=False`` : ``confirm`` n'applique pas le plafond de codes envoyés (bug
+    relecture, voir ``payout_change_window_locked_until``)."""
+    locked_until = payout_change_window_locked_until(seller, now, include_sent=include_sent)
+    if locked_until is None:
+        return
+    from apps.audit.models import AuditEvent
+
+    # Contre-relecture : vérification « déjà alerté ? » et écriture faites sous le verrou du
+    # vendeur, pour que deux appels bloqués simultanés n'envoient pas deux alertes.
+    with transaction.atomic():
+        SellerProfile.objects.select_for_update().filter(pk=seller.pk).first()
+        already_alerted_this_episode = AuditEvent.objects.filter(
+            action="payout_account.locked",
+            object_type=SellerProfile._meta.label_lower,
+            object_id=str(seller.public_id),
+            after__available_from=locked_until.isoformat(),
+        ).exists()
+        if not already_alerted_this_episode:
+            record(
+                None,
+                "payout_account.locked",
+                seller,
+                after={"available_from": locked_until.isoformat()},
+            )
+    if not already_alerted_this_episode:
+        until = timezone.localtime(locked_until).strftime("%d/%m/%Y à %H:%M")
+        _send_security_alert(
+            seller,
+            intro="Trop de tentatives de changement de votre compte de versement ont été "
+            f"détectées. Les nouvelles tentatives sont bloquées jusqu'au {until}.",
+        )
+    raise AccountError(
+        "payout_change_locked",
+        "Trop de tentatives de changement de compte. Réessayez plus tard.",
+        {"available_from": locked_until.isoformat()},
+    )
+
+
+def request_payout_change(
+    seller: SellerProfile, *, password: str, wallet: str, phone: str, account_name: str
+) -> PayoutAccountChange | None:
+    """Envoie un code par e-mail. ``None`` si aucun des 3 champs ne change (aucun code,
+    aucune alerte, aucun blocage). Lève ``email_unavailable`` si l'envoi échoue : la demande
+    reste ouverte, le vendeur peut redemander un code (seule exception à « l'e-mail ne
+    bloque pas »).
+
+    Mineur (relecture) : le vendeur est verrouillé (``select_for_update``) juste avant
+    d'écrire la demande, pour qu'une double demande simultanée se déroule l'une après
+    l'autre (jamais d'erreur 500 sur la contrainte d'unicité)."""
+    now = timezone.now()
+    # Vérifications et plafonds : hors transaction, pour que chaque échec (mot de passe,
+    # verrouillage) soit immédiatement journalisé, même si la suite est abandonnée.
+    if seller.status == SellerProfile.Status.SUSPENDED:
+        raise AccountError("account_suspended", "Votre compte est suspendu.")
+    if not (seller.payout_wallet and seller.payout_phone):
+        raise AccountError(
+            "no_payout_account", "Aucun compte à changer : enregistrez-en un d'abord."
+        )
+    _enforce_payout_change_not_locked(seller, now)
+    # Relecture devsecops #2 : comptage, vérification du mot de passe et enregistrement de
+    # l'échec sont verrouillés ensemble (``select_for_update``) pour qu'aucune requête
+    # simultanée ne puisse lire « pas encore verrouillé » avant qu'une autre n'enregistre son
+    # échec — sinon le plafond de 5 essais peut être dépassé par des appels en parallèle.
+    password_ok = False
+    newly_locked = None
+    with transaction.atomic():
+        locked_seller = SellerProfile.objects.select_for_update().get(pk=seller.pk)
+        password_lock = payout_password_locked_until(locked_seller, now)
+        if password_lock is not None:
+            raise AccountError(
+                "payout_password_locked",
+                "Trop d'essais de mot de passe. Réessayez plus tard.",
+                {"available_from": password_lock.isoformat()},
+            )
+        password_ok = locked_seller.user.check_password(password)
+        if not password_ok:
+            # Devsecops #2 : journalisé pour compter les échecs sur 1 h, toutes demandes
+            # confondues (pas un compteur en cache, remis à zéro par un redémarrage).
+            record(None, "payout_account.password_failed", seller)
+            # Contre-relecture : calculé sous le même verrou, pour qu'un seul des appels
+            # simultanés voie le passage au verrouillage et envoie l'alerte.
+            newly_locked = payout_password_locked_until(locked_seller, now)
+    if not password_ok:
+        if newly_locked is not None:
+            until = timezone.localtime(newly_locked).strftime("%d/%m/%Y à %H:%M")
+            _send_security_alert(
+                seller,
+                intro="Plusieurs tentatives avec un mot de passe incorrect ont été faites "
+                f"sur votre compte de versement. Les nouvelles tentatives sont bloquées "
+                f"jusqu'au {until}.",
+            )
+        raise AccountError("invalid_password", "Mot de passe incorrect.")
+    if wallet not in SellerProfile.PayoutWallet.values:
+        raise AccountError("invalid_wallet", "Choisissez Wave ou Orange Money.")
+    if not account_name.strip():
+        raise AccountError("account_name_required", "Indiquez le nom du titulaire du compte.")
+    new_phone = normalize_phone(phone)
+    new_name = account_name.strip()[:150]
+    if (wallet, new_phone, new_name) == (
+        seller.payout_wallet,
+        seller.payout_phone,
+        seller.payout_account_name,
+    ):
+        return None
+    # Devsecops #1 : même délai minimal qu'un renvoi, pour qu'on ne le contourne pas en
+    # ouvrant simplement une nouvelle demande au lieu de redemander un code.
+    last_sent = PayoutAccountChange.objects.filter(seller=seller).order_by("-code_sent_at").first()
+    wait = timedelta(seconds=settings.PAYOUT_CODE_RESEND_SECONDS)
+    if last_sent is not None and now - last_sent.code_sent_at < wait:
+        retry_after = int((last_sent.code_sent_at + wait - now).total_seconds()) + 1
+        raise AccountError(
+            "code_resend_too_soon",
+            "Patientez avant de redemander un code.",
+            {"retry_after_seconds": retry_after},
+        )
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    with transaction.atomic():
+        seller = SellerProfile.objects.select_for_update().get(pk=seller.pk)
+        PayoutAccountChange.objects.filter(
+            seller=seller, consumed_at__isnull=True, invalidated_at__isnull=True
+        ).update(invalidated_at=now)
+        try:
+            change = PayoutAccountChange.objects.create(
+                seller=seller,
+                new_wallet=wallet,
+                new_phone=new_phone,
+                new_account_name=new_name,
+                code_sent_at=now,
+                expires_at=now + timedelta(seconds=settings.PAYOUT_CODE_TTL_SECONDS),
+            )
+        except IntegrityError as exc:
+            # Garde-fou (mineur) : le verrou ci-dessus rend ce cas improbable, gardé par sécurité.
+            raise AccountError(
+                "payout_change_in_progress", "Une demande est déjà en cours. Réessayez."
+            ) from exc
+        change.code_hash = _hash_payout_code(seller.pk, change.pk, code)
+        change.save(update_fields=["code_hash"])
+    if not _send_payout_code_email(seller, code):
+        raise AccountError(
+            "email_unavailable", "L'envoi du code a échoué. Réessayez dans un instant."
+        )
+    record(None, "payout_account.code_sent", seller)
+    return change
+
+
+def resend_payout_change_code(seller: SellerProfile) -> PayoutAccountChange:
+    now = timezone.now()
+    if seller.status == SellerProfile.Status.SUSPENDED:
+        raise AccountError("account_suspended", "Votre compte est suspendu.")
+    _enforce_payout_change_not_locked(seller, now)
+    with transaction.atomic():
+        change = (
+            PayoutAccountChange.objects.select_for_update()
+            .filter(seller=seller, consumed_at__isnull=True, invalidated_at__isnull=True)
+            .order_by("-created_at")
+            .first()
+        )
+        if change is None:
+            raise AccountError("no_pending_change", "Aucune demande de changement en cours.")
+        wait = timedelta(seconds=settings.PAYOUT_CODE_RESEND_SECONDS)
+        if now - change.code_sent_at < wait:
+            retry_after = int((change.code_sent_at + wait - now).total_seconds()) + 1
+            raise AccountError(
+                "code_resend_too_soon",
+                "Patientez avant de redemander un code.",
+                {"retry_after_seconds": retry_after},
+            )
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        change.code_hash = _hash_payout_code(seller.pk, change.pk, code)
+        change.code_sent_at = now
+        change.expires_at = now + timedelta(seconds=settings.PAYOUT_CODE_TTL_SECONDS)
+        # Devsecops #1 : un renvoi ne remet plus les essais à zéro (même code, même risque).
+        change.save(update_fields=["code_hash", "code_sent_at", "expires_at"])
+    if not _send_payout_code_email(seller, code):
+        raise AccountError(
+            "email_unavailable", "L'envoi du code a échoué. Réessayez dans un instant."
+        )
+    record(None, "payout_account.code_sent", seller)
+    return change
+
+
+def confirm_payout_change(seller: SellerProfile, *, code: str) -> SellerProfile:
+    if seller.status == SellerProfile.Status.SUSPENDED:
+        raise AccountError("account_suspended", "Votre compte est suspendu.")
+    # Bug relecture : seul le plafond d'échecs s'applique ici, jamais celui des codes
+    # envoyés (sinon le code qui atteint ce plafond, ex. le 3e, ne serait jamais confirmable).
+    _enforce_payout_change_not_locked(seller, timezone.now(), include_sent=False)
+    error = None
+    alert_phone = None
+    hold_until = None
+    with transaction.atomic():
+        seller = SellerProfile.objects.select_for_update().get(pk=seller.pk)
+        # Revérifié dans la transaction : la suspension peut survenir entre l'envoi du code
+        # et la confirmation (L3-B-13).
+        if seller.status == SellerProfile.Status.SUSPENDED:
+            raise AccountError("account_suspended", "Votre compte est suspendu.")
+        change = (
+            PayoutAccountChange.objects.select_for_update()
+            .filter(seller=seller, consumed_at__isnull=True, invalidated_at__isnull=True)
+            .order_by("-created_at")
+            .first()
+        )
+        if change is None:
+            raise AccountError("no_pending_change", "Aucune demande de changement en cours.")
+        now = timezone.now()
+        if change.expires_at < now:
+            error = AccountError("code_expired", "Ce code a expiré. Demandez-en un nouveau.")
+        else:
+            change.attempts += 1
+            expected = _hash_payout_code(seller.pk, change.pk, (code or "").strip())
+            if constant_time_compare(change.code_hash, expected):
+                change.consumed_at = now
+            else:
+                # Devsecops #1 : journalisé pour le plafond global de 10 échecs sur 24 h,
+                # toutes demandes confondues (pas seulement les 5 essais de celle-ci).
+                record(None, "payout_account.code_failed", seller)
+                if change.attempts >= settings.PAYOUT_CODE_MAX_ATTEMPTS:
+                    change.invalidated_at = now
+                    error = AccountError("too_many_attempts", "Trop d'essais. Recommencez.")
+                else:
+                    error = AccountError(
+                        "invalid_code",
+                        "Code incorrect.",
+                        {"attempts_left": settings.PAYOUT_CODE_MAX_ATTEMPTS - change.attempts},
+                    )
+            change.save(update_fields=["attempts", "consumed_at", "invalidated_at"])
+        if error is None:
+            before = {
+                "wallet": seller.payout_wallet,
+                "phone_masked": mask_phone(seller.payout_phone),
+            }
+            seller.payout_wallet = change.new_wallet
+            seller.payout_phone = change.new_phone
+            seller.payout_account_name = change.new_account_name
+            seller.payout_changed_at = now
+            seller.save(
+                update_fields=[
+                    "payout_wallet",
+                    "payout_phone",
+                    "payout_account_name",
+                    "payout_changed_at",
+                    "updated_at",
+                ]
+            )
+            hold_until = now + PAYOUT_ACCOUNT_HOLD
+            alert_phone = change.new_phone
+            record(
+                seller.user,
+                "payout_account.changed",
+                seller,
+                before=before,
+                after={
+                    "wallet": change.new_wallet,
+                    "phone_masked": mask_phone(change.new_phone),
+                    "hold_until": hold_until.isoformat(),
+                },
+            )
+    if error is not None:
+        raise error
+    _send_payout_change_alert(seller, phone=alert_phone, hold_until=hold_until)
+    return seller
+
+
+def _send_payout_change_alert(seller: SellerProfile, *, phone: str, hold_until) -> None:
+    """E-mail d'alerte après confirmation. Un échec ne défait jamais le changement (H-2) :
+    seulement journalisé, visible dans le journal du vendeur."""
+    when = timezone.localtime(timezone.now()).strftime("%d/%m/%Y à %H:%M")
+    until = timezone.localtime(hold_until).strftime("%d/%m/%Y à %H:%M")
+    whatsapp = settings.SUPPORT_WHATSAPP_NUMBER
+    sent = send_action_email(
+        to=seller.user.email,
+        subject="Votre compte de versement a été modifié",
+        greeting="Bonjour,",
+        intro=f"Votre compte de versement a été modifié le {when} : numéro {mask_phone(phone)}.",
+        paragraphs=(
+            f"Les versements vers ce compte reprendront le {until} (72 h après la confirmation).",
+            "Ce n'est pas vous ? Contactez-nous.",
+        ),
+        action_label="Contacter le support",
+        link=f"https://wa.me/{whatsapp}" if whatsapp else f"{settings.FRONTEND_URL}/app/compte",
+        outro="Access Digital Groupe",
+    )
+    if not sent:
+        record(None, "payout_account.alert_failed", seller)
 
 
 def send_phone_code(seller: SellerProfile) -> None:

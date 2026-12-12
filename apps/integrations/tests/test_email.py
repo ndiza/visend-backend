@@ -48,6 +48,15 @@ def test_sends_text_and_branded_html():
     assert "&amp;b=&lt;2&gt;" in html and "<2>" not in html
 
 
+def test_crlf_in_subject_is_sanitized_instead_of_raising(monkeypatch):
+    """Un `full_name` avec CR/LF (ex. "Awa\\r\\nBcc: pirate@mail.com") ne doit jamais lever
+    `BadHeaderError` : sinon la notification admin (apps/subscriptions/online.py) est perdue."""
+    assert _send(subject="Paiement à régulariser : Awa\r\nDiop") is True
+    message = mail.outbox[0]
+    assert "\r" not in message.subject and "\n" not in message.subject
+    assert message.subject == "Paiement à régulariser : Awa Diop"
+
+
 def test_provider_failure_is_logged_without_the_link(monkeypatch, caplog):
     def boom(self, *args, **kwargs):
         raise smtplib.SMTPServerDisconnected("coupé")

@@ -11,6 +11,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.accounts.models import SellerProfile
+from apps.accounts.selectors import payout_hold_until
 from apps.accounts.services import (
     AccountError,
     approve_seller,
@@ -76,10 +77,14 @@ class AdminSellerDetailSerializer(AdminSellerSerializer):
 
     def get_payout(self, seller) -> dict:
         # DEC-75 : l'admin compare le titulaire du compte au nom de la CNI.
+        # DEC-158 (conception §3.4) : date du dernier changement et fin du blocage de 72 h
+        # (étiquette « compte modifié il y a moins de 72 h »).
         return {
             "wallet": seller.payout_wallet,
             "phone": seller.payout_phone,
             "account_name": seller.payout_account_name,
+            "changed_at": seller.payout_changed_at,
+            "hold_until": payout_hold_until(seller),
         }
 
     def get_subscription(self, seller) -> dict:

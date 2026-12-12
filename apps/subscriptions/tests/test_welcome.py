@@ -88,3 +88,51 @@ def test_dec157_an_online_payment_also_sends_the_welcome(
 
     assert len(mail.outbox) == 1
     assert "Félicitations" in mail.outbox[0].subject
+
+
+# --- L1-B-08 (DEC-160, H-9) : mention des frais et « après l'encaissement », pas « bénéfice » -
+
+
+@pytest.mark.django_db
+def test_L1_B_08_the_welcome_email_mentions_fees_and_after_the_collection(
+    approved_seller, admin_user, django_capture_on_commit_callbacks
+):
+    approved_seller.user.email = "awa@example.com"
+    approved_seller.user.save()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _activate(approved_seller, admin_user, "WAVE-WELCOME", level=1)
+
+    body = mail.outbox[0].body
+    assert "hors abonnement mensuel" in body
+    assert "après l'encaissement" in body
+    assert "après la livraison" not in body
+    assert "bénéfice" not in body.lower()
+
+
+# --- Mineur (relecture) : `is_first_subscription` doit compter les périodes `replaced` -------
+
+
+@pytest.mark.django_db
+def test_is_first_subscription_counts_a_replaced_period_from_a_grace_period_upgrade(
+    approved_seller, subscribe, admin_user
+):
+    """Une période remplacée par une montée pendant la grâce reste une activation réelle.
+    Sinon, un vendeur déjà abonné depuis longtemps, dont l'unique période encore visible (en
+    grâce) est remplacée par une montée, verrait `is_first_subscription` repasser à `True` et
+    redéclencherait à tort le message de bienvenue."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.subscriptions.welcome import is_first_subscription
+
+    now = timezone.now()
+    subscribe(
+        approved_seller, 1, starts_at=now - timedelta(days=32), ends_at=now - timedelta(days=2)
+    )
+    assert is_first_subscription(approved_seller) is True  # une seule période jusqu'ici
+
+    _activate(approved_seller, admin_user, "WV-GRACE-UPGRADE", level=3)
+
+    assert is_first_subscription(approved_seller) is False

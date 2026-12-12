@@ -28,6 +28,10 @@ class Payout(TimeStampedModel):
     provider_reference = models.CharField(max_length=128, blank=True)
     payout_wallet = models.CharField(max_length=16)
     payout_phone = models.CharField(max_length=20)
+    # I-mineur (relecture) : le titulaire est figé avec le numéro, pour qu'ils correspondent
+    # toujours ensemble (sinon un changement de compte après validation afficherait le nom
+    # actuel avec l'ancien numéro).
+    payout_account_name = models.CharField(max_length=150, blank=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
     approved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"

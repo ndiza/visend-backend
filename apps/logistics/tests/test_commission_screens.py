@@ -29,10 +29,12 @@ def test_admin_sees_destination_account_holder_and_kept_lines(
 
     item = admin_client.get("/api/v1/admin/commissions?status=due").json()["results"][0]
 
+    # DEC-158 : `hold_until` (compte de versement modifié il y a moins de 72 h) ajouté au payout.
     assert item["seller"]["payout"] == {
         "wallet": "wave",
         "phone": "+221770000001",
         "account_name": "Vendeur",
+        "hold_until": None,
     }
     assert item["seller"]["frozen"] is False
     assert item["lines"] == [

@@ -49,7 +49,9 @@ class Product(PublicIdModel, TimeStampedModel):
     # DEC-106 : prix d'achat, connu de l'admin seulement (jamais exposé aux vendeurs).
     # Vide tant qu'il n'est pas saisi : la marge affiche alors « prix d'achat manquant ».
     purchase_price_xof = models.PositiveBigIntegerField(null=True, blank=True)
-    # DEC-81 : l'admin coche les produits montrés sur la page publique (environ 6).
+    # DEC-164 : champ conservé pour compatibilité des migrations, plus lu par aucune route
+    # (la page publique n'affiche plus de produits). Suppression prévue dans une version
+    # suivante.
     in_public_preview = models.BooleanField(default=False)
     # DEC-137 : l'admin coche les produits qu'un vendeur en essai gratuit peut voir et vendre.
     visible_in_trial = models.BooleanField(default=False)

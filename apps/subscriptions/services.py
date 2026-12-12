@@ -1,10 +1,10 @@
 """Activation ou prolongation manuelle d'un abonnement par l'admin, en attendant Bictorys.
 
 DEC-71 : renouvellement par paiement manuel. L'admin choisit le niveau, la durée, le moyen
-de paiement, la référence et **la date de début** (aujourd'hui, ou à la suite de la période
-en cours) : aucune règle de début n'est déduite à sa place. Montant = prix du niveau × mois.
-DEC-130 : « upgrade » = montée de niveau en cours de période, tout de suite et jusqu'à la même
-échéance, au prorata de la différence (même calcul que le paiement en ligne).
+de paiement et la référence. DEC-161/DEC-165 (1) : la date de début n'est plus un choix libre
+quand le niveau change — un changement de niveau commence toujours aujourd'hui, au prix plein
+(``apps.subscriptions.periods``, remplace le prorata de DEC-130). Au même niveau, l'admin
+choisit encore entre « aujourd'hui » et « à la suite de la période en cours ».
 Tout est journalisé (DEC-97).
 """
 
@@ -13,9 +13,9 @@ from django.utils import timezone
 
 from apps.accounts.models import SellerProfile
 from apps.audit.services import record
-from apps.core.working_time import add_months
 from apps.subscriptions.models import Subscription, SubscriptionPayment, SubscriptionPlan
-from apps.subscriptions.selectors import GRACE_PERIOD, last_paid_subscription, latest_paid_period
+from apps.subscriptions.periods import apply_period, plan_period
+from apps.subscriptions.selectors import GRACE_PERIOD, last_paid_subscription
 
 METHODS = ("wave", "orange_money", "cash")
 MAX_MONTHS = 12
@@ -50,56 +50,36 @@ def activate_subscription(
     if plan is None:
         raise SubscriptionError("unknown_level", "Niveau inconnu.")
 
+    if start not in ("now", "after_current"):
+        raise SubscriptionError("invalid_start", "Début inconnu.")
+
     now = timezone.now()
     with transaction.atomic():
         seller = SellerProfile.objects.select_for_update().get(pk=seller.pk)
         current = last_paid_subscription(seller, now)
-        if start == "now":
-            starts_at = now
-        elif start == "after_current":
+        if start == "after_current":
             if current is None or current.ends_at + GRACE_PERIOD < now:
                 raise SubscriptionError(
                     "no_current_period",
                     "Aucun abonnement en cours à prolonger : commencez aujourd'hui.",
                 )
-            # « À la suite » : exactement à la fin de la période précédente, même pendant
-            # la grâce. Pour ne pas faire payer ces jours-là, l'admin choisit « aujourd'hui ».
-            # B2/H5 : ancré sur la période payée la plus lointaine (pas sur « current », qui
-            # peut être une période plus ancienne déjà dépassée par un paiement en avance).
-            anchor = latest_paid_period(seller)
-            starts_at = anchor.ends_at if anchor is not None else current.ends_at
-        elif start == "upgrade":
-            from apps.subscriptions.proration import upgrade_amount
-
-            if current is None or current.ends_at <= now or current.plan_id >= level:
+            # DEC-161/DEC-165 (1) : un changement de niveau commence toujours aujourd'hui.
+            if current.plan_id != level:
                 raise SubscriptionError(
-                    "no_upgrade",
-                    "Pas de montée de niveau possible : il faut un abonnement en cours à un "
-                    "niveau inférieur.",
+                    "level_change_starts_now", "Un changement de niveau commence aujourd'hui."
                 )
-            starts_at = now
-        else:
-            raise SubscriptionError("invalid_start", "Début inconnu.")
-        if start == "upgrade":
-            ends_at = current.ends_at
-            amount = upgrade_amount(plan.price_xof - current.plan.price_xof, now, ends_at)
-            months = 0  # pas de mois entier : le reste de la période en cours
-        else:
-            ends_at = add_months(starts_at, months)
-            amount = plan.price_xof * months
-
-        # Un seul abonnement « actif » à la fois : l'ancien garde son historique de paiement.
-        Subscription.objects.filter(seller=seller, status=Subscription.Status.ACTIVE).update(
-            status=Subscription.Status.EXPIRED
+        period = plan_period(
+            seller,
+            plan,
+            now,
+            months=months,
+            chain_same_level=(start == "after_current"),
+            # B1 (relecture 2/3) : la grâce ne compte comme période en cours que pour
+            # « à la suite » (DEC-145) ; « aujourd'hui » garde le comportement d'origine.
+            grace_counts_as_current=(start == "after_current"),
         )
-        subscription = Subscription.objects.create(
-            seller=seller,
-            plan=plan,
-            price_xof=amount,
-            starts_at=starts_at,
-            ends_at=ends_at,
-            status=Subscription.Status.ACTIVE,
-        )
+        amount = plan.price_xof * months
+        subscription = apply_period(seller, plan, period, price_xof=amount, now=now)
         try:
             with transaction.atomic():
                 SubscriptionPayment.objects.create(
@@ -122,8 +102,8 @@ def activate_subscription(
             after={
                 "level": level,
                 "months": months,
-                "starts_at": starts_at.isoformat(),
-                "ends_at": ends_at.isoformat(),
+                "starts_at": period.starts_at.isoformat(),
+                "ends_at": period.ends_at.isoformat(),
                 "amount_xof": amount,
                 "provider": f"manual-{method}",
                 "reference": reference,

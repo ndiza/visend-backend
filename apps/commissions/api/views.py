@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import SellerProfile
+from apps.accounts.selectors import payout_hold_until
 from apps.audit.services import record
 from apps.commissions.models import Commission, Payout
 from apps.commissions.services import (
@@ -19,6 +20,7 @@ from apps.commissions.services import (
     outstanding_charges_xof,
 )
 from apps.core.exceptions import error_response
+from apps.core.masking import mask_phone
 from apps.core.periods import TIMELINE_SCALES, period_starts
 from apps.core.permissions import IsAdminRole, IsSeller
 
@@ -54,9 +56,16 @@ class CommissionSerializer(serializers.ModelSerializer):
     order = serializers.SerializerMethodField()
     lines = serializers.SerializerMethodField()
 
+    def _is_seller_view(self) -> bool:
+        """Masqué par défaut (y compris sans requête dans le contexte) ; seul le rôle admin
+        démasque — même règle que `PayoutSerializer` (devsecops #3, relecture)."""
+        request = self.context.get("request")
+        return not bool(request and getattr(request.user, "role", None) == "admin")
+
     def get_seller(self, c) -> dict:
         """Compte de destination et titulaire (SC-38) ; gelé si le vendeur est suspendu (DEC-80)."""
         s = c.seller
+        phone = mask_phone(s.payout_phone) if self._is_seller_view() else s.payout_phone
         return {
             "id": str(s.public_id),
             "full_name": s.full_name,
@@ -64,8 +73,10 @@ class CommissionSerializer(serializers.ModelSerializer):
             "paid_today": self._paid_today(s.pk),
             "payout": {
                 "wallet": s.payout_wallet,
-                "phone": s.payout_phone,
+                "phone": phone,
                 "account_name": s.payout_account_name,
+                # DEC-158 : étiquette « compte modifié il y a moins de 72 h » (SC-38).
+                "hold_until": payout_hold_until(s),
             },
         }
 
@@ -105,6 +116,12 @@ class PayoutSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(source="idempotency_key", read_only=True)
     seller = serializers.SerializerMethodField()
     commissions_count = serializers.IntegerField(source="commissions.count", read_only=True)
+    account_changed_after_approval = serializers.SerializerMethodField(
+        help_text="DEC-158 : le compte a changé après la validation de ce versement (Q-3)"
+    )
+    # Devsecops #3 (relecture) : numéro masqué côté vendeur, complet côté admin (nécessaire au
+    # virement manuel).
+    payout_phone = serializers.SerializerMethodField()
 
     class Meta:
         model = Payout
@@ -120,14 +137,39 @@ class PayoutSerializer(serializers.ModelSerializer):
             "completed_at",
             "seller",
             "commissions_count",
+            "account_changed_after_approval",
         ]
+
+    def _is_seller_view(self) -> bool:
+        """Masqué par défaut, y compris sans requête dans le contexte (appel interne : on ne
+        sait pas qui regarde, donc on protège). Seul le rôle admin démasque. Un employé
+        (staff) n'atteint jamais ce serializer : les routes versements restent `IsAdminRole`
+        (DEC-156, inchangé)."""
+        request = self.context.get("request")
+        return not bool(request and getattr(request.user, "role", None) == "admin")
+
+    def get_payout_phone(self, p) -> str:
+        return mask_phone(p.payout_phone) if self._is_seller_view() else p.payout_phone
 
     def get_seller(self, p) -> dict:
         return {
             "id": str(p.seller.public_id),
             "full_name": p.seller.full_name,
-            "account_name": p.seller.payout_account_name,
+            # I-mineur (relecture) : le nom figé au moment du versement (comme le numéro),
+            # jamais le nom actuel du profil (qui peut avoir changé depuis). Repli sur le nom
+            # actuel pour un versement ancien jamais recopié (ex. déjà clôturé avant ce lot).
+            "account_name": p.payout_account_name or p.seller.payout_account_name,
         }
+
+    def get_account_changed_after_approval(self, p) -> bool:
+        if p.status not in (Payout.Status.PENDING, Payout.Status.PROCESSING):
+            return False
+        # Relecture (N+1) : `p.seller` vient de `select_related("seller")` sur le queryset de
+        # la vue (une seule requête pour toute la liste), pas d'une requête par ligne. Sa
+        # fraîcheur est la même que celle des autres champs de `p.seller` déjà lus ici
+        # (ex. `account_name` dans `get_seller`) : chargé au début de cette même requête HTTP.
+        changed_at = p.seller.payout_changed_at
+        return bool(changed_at and changed_at > p.created_at)
 
 
 # --- Admin
@@ -183,7 +225,10 @@ class AdminPayoutViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         except CommissionError as exc:
             return _error(request, exc)
         record(request.user, "payout.approved", payout, after={"amount_xof": payout.amount_xof})
-        return Response(PayoutSerializer(payout).data, status=status.HTTP_201_CREATED)
+        return Response(
+            PayoutSerializer(payout, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
 
     @extend_schema(request=PayoutReferenceSerializer, responses=PayoutSerializer)
     @action(detail=True, methods=["post"])
@@ -204,7 +249,7 @@ class AdminPayoutViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             payout,
             after={"amount_xof": payout.amount_xof, "reference": payout.provider_reference},
         )
-        return Response(PayoutSerializer(payout).data)
+        return Response(PayoutSerializer(payout, context={"request": request}).data)
 
     @extend_schema(request=None, responses=PayoutSerializer)
     @action(detail=True, methods=["post"])
@@ -214,7 +259,7 @@ class AdminPayoutViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         except CommissionError as exc:
             return _error(request, exc)
         record(request.user, "payout.failed", payout)
-        return Response(PayoutSerializer(payout).data)
+        return Response(PayoutSerializer(payout, context={"request": request}).data)
 
 
 # --- Vendeur

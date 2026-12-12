@@ -28,7 +28,7 @@ class SellerIndicatorsSerializer(serializers.Serializer):
         help_text="Produits des commandes du mois (hors annulées), quantités gardées si livrées"
     )
     commission_this_month_xof = serializers.IntegerField(
-        help_text="Commission estimée de ces mêmes commandes (bénéfice estimé du vendeur)"
+        help_text="Commission estimée de ces mêmes commandes"
     )
     orders_trend_percent = serializers.IntegerField(allow_null=True)
     sales_trend_percent = serializers.IntegerField(allow_null=True)

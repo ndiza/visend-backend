@@ -200,3 +200,15 @@ def test_seller_mix_and_open_disputes_for_the_dashboard(admin, make_seller, subs
 
     assert {row["key"]: row["count"] for row in mix} == {"level_2": 2, "none": 2}
     assert dashboard["disputes_open"] == 1
+
+
+# --- L1-B-07 (DEC-160) : vocabulaire « commission estimée », jamais « bénéfice » --------------
+
+
+def test_L1_B_07_seller_indicators_help_text_says_commission_estimated_not_profit():
+    from apps.orders.api.seller_indicators import SellerIndicatorsSerializer
+
+    help_text = SellerIndicatorsSerializer().fields["commission_this_month_xof"].help_text
+
+    assert "commission estimée" in help_text.lower()
+    assert "bénéfice" not in help_text.lower() and "benefice" not in help_text.lower()

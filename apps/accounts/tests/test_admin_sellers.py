@@ -49,8 +49,24 @@ def test_dec75_the_admin_sees_who_to_review(admin_client, candidate, make_seller
         "wallet": "wave",
         "phone": "+221770000001",
         "account_name": "Awa Diop",
+        "changed_at": None,
+        "hold_until": None,
     }
     assert detail["phone_verified"] is True and detail["documents_submitted"] is True
+
+
+def test_dec158_c_the_admin_sees_the_payout_change_date_and_hold(admin_client, candidate):
+    """Conception §3.4 (DEC-158) : la fiche vendeur admin ajoute `payout.changed_at` et
+    `payout.hold_until` (étiquette « compte modifié il y a moins de 72 h »)."""
+    from datetime import timedelta
+
+    candidate.payout_changed_at = timezone.now() - timedelta(hours=1)
+    candidate.save()
+
+    detail = admin_client.get(f"{URL}/{candidate.public_id}").json()
+
+    assert detail["payout"]["changed_at"] is not None
+    assert detail["payout"]["hold_until"] is not None
 
 
 def test_dec75_viewing_the_id_card_is_recorded_in_the_audit_log(

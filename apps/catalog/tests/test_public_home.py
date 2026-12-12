@@ -1,4 +1,9 @@
-"""Page publique (SC-01, DEC-81) : sans connexion, sans stock ni prix de vente."""
+"""Page publique (SC-01, DEC-81, DEC-164) : sans connexion, sans stock, prix ni produit.
+
+DEC-164 : la page publique n'affiche plus aucun produit. `products` est entièrement retiré
+de la réponse (pas une liste vide), et l'ancienne route d'image publique répond 404 pour
+tout identifiant, y compris un produit anciennement coché `in_public_preview=True`.
+"""
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -27,58 +32,57 @@ def anonymous():
     return APIClient()
 
 
-def test_shows_plans_and_only_ticked_published_products_with_their_level(anonymous, db):
-    _product("Montre", 7_500)
-    _product("Drone", 15_000)
-    _product("Caché", 5_000, preview=False)
-    _product("Brouillon", 5_000, status="draft")
-    _product("Sac", 12_000)
-    _product("Grosse commission", 99_000)  # DEC-136 : niveau 3, sans limite
+# --- L1-B-01 -------------------------------------------------------------------------------
+
+
+def test_L1_B_01_public_home_no_longer_has_a_products_field(anonymous, db):
+    _product("Montre", 7_500, preview=True)
+    _product("Drone", 15_000, preview=False)
 
     body = anonymous.get(URL).json()
 
+    assert "products" not in body
     assert [p["level"] for p in body["plans"]] == [1, 2, 3, 4]
-    # DEC-136 : seuils affichés au public (« commission minimale de … par vente »).
     assert [p["min_commission_xof"] for p in body["plans"]] == [5_000, 10_000, 15_000, None]
-    assert sorted(
-        (p["name"], p["commission_xof"], p["required_level"]) for p in body["products"]
-    ) == [
-        ("Drone", 15_000, 3),
-        ("Grosse commission", 99_000, 3),
-        ("Montre", 7_500, 1),
-        ("Sac", 12_000, 2),
-    ]
 
 
-def test_never_reveals_stock_prices_or_downloads(anonymous, db):
+def test_never_reveals_any_product_data(anonymous, db):
     _product("Montre", 7_500)
 
+    body = anonymous.get(URL).json()
     raw = anonymous.get(URL).content.decode()
 
-    for secret in ("stock", 'price_xof": 50000', "purchase", "download", "description"):
+    # DEC-164 : aucune donnée produit, mais le prix des PLANS d'abonnement reste légitime
+    # (architecture §3.2 : {"plans": [{level, price_xof, min_commission_xof}]}) : on vérifie
+    # l'absence de la clé `products` et des données du produit (nom, commission), pas la
+    # simple présence du mot « price_xof » qui appartient aussi aux plans.
+    assert "products" not in body
+    for secret in ("Montre", "7500", "stock", "purchase", "download", "description"):
         assert secret not in raw
 
 
-def test_at_most_6_products(anonymous, db):
-    for i in range(8):
-        _product(f"Produit {i}", 1_000 + i)
-
-    assert len(anonymous.get(URL).json()["products"]) == 6
+# --- L1-B-02/03 : l'ancienne route d'image publique est entièrement retirée ------------------
 
 
-def test_preview_image_is_public_only_for_ticked_products(anonymous, db, settings, tmp_path):
+def test_L1_B_02_the_legacy_public_image_route_is_404_even_for_a_ticked_product(
+    anonymous, db, settings, tmp_path
+):
     settings.MEDIA_ROOT = tmp_path
-    shown, hidden = _product("Montre", 7_500), _product("Caché", 5_000, preview=False)
-    for product in (shown, hidden):
-        ProductMedia.objects.create(
-            product=product,
-            kind="image",
-            file=SimpleUploadedFile("photo.png", b"\x89PNG\r\n\x1a\n", content_type="image/png"),
-        )
+    product = _product("Montre", 7_500, preview=True)
+    ProductMedia.objects.create(
+        product=product,
+        kind="image",
+        file=SimpleUploadedFile("photo.png", b"\x89PNG\r\n\x1a\n", content_type="image/png"),
+    )
 
-    url = anonymous.get(URL).json()["products"][0]["image_url"]
-    ok = anonymous.get(url)
-    refused = anonymous.get(f"/api/v1/public/products/{hidden.public_id}/image")
+    response = anonymous.get(f"/api/v1/public/products/{product.public_id}/image")
 
-    assert ok.status_code == 200 and ok["Content-Disposition"] == "inline"
-    assert refused.status_code == 404
+    assert response.status_code == 404
+
+
+def test_L1_B_03_the_public_image_route_is_404_for_a_random_id(anonymous, db):
+    import uuid
+
+    response = anonymous.get(f"/api/v1/public/products/{uuid.uuid4()}/image")
+
+    assert response.status_code == 404

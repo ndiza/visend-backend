@@ -131,3 +131,43 @@ def test_B1_12_html_filename_with_real_png_bytes_is_never_stored_as_html(
     assert exc.value.code == "invalid_document"
     seller.refresh_from_db()
     assert not seller.id_document
+
+
+# --- Non-régression (relecture D) : documents_locked une fois le compte déjà examiné ----------
+
+
+@pytest.mark.django_db
+def test_D_an_already_reviewed_seller_cannot_resubmit_verification_documents(
+    make_seller, admin_user, tmp_path, settings
+):
+    """DEC-75 : une fois le compte approuvé ou suspendu, la CNI et le compte de versement
+    déposés ne peuvent plus être modifiés par ce même dépôt (contacter Access Digital
+    Groupe à la place) — via la vraie route API, pas seulement `services.py`."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from rest_framework.test import APIClient
+
+    settings.PRIVATE_MEDIA_ROOT = tmp_path / "private"
+    seller = make_seller()
+    seller.status = SellerProfile.Status.APPROVED
+    seller.reviewed_by = admin_user
+    seller.reviewed_at = timezone.now()
+    seller.save()
+    client = APIClient()
+    client.force_login(seller.user)
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+
+    response = client.put(
+        "/api/v1/seller/profile/verification",
+        {
+            "id_document": SimpleUploadedFile("cni.png", png, content_type="image/png"),
+            "payout_wallet": "wave",
+            "payout_phone": "+221770000099",
+            "payout_account_name": "Awa Diop",
+        },
+        format="multipart",
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "documents_locked"
+    seller.refresh_from_db()
+    assert not seller.id_document

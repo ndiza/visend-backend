@@ -215,13 +215,41 @@ def test_dec108_purchase_price_is_required_on_create_and_update(admin):
     assert zero.status_code == 400
 
 
-def test_dec81_admin_ticks_a_product_for_the_public_page(admin, created):
-    assert created["in_public_preview"] is False
+def test_L1_B_04_in_public_preview_sent_by_the_admin_has_no_effect(admin, created):
+    """DEC-164 : `in_public_preview` est retiré du serializer admin ; un envoi est ignoré
+    sans erreur bloquante et sans effet sur le produit ni sur la page publique."""
+    response = admin.patch(f"{URL}/{created['id']}", {"in_public_preview": True}, format="json")
 
-    ticked = admin.patch(f"{URL}/{created['id']}", {"in_public_preview": True}, format="json")
+    assert response.status_code in (200, 400)
+    assert Product.objects.get(public_id=created["id"]).in_public_preview is False
+    home = admin.get("/api/v1/public/home").json()
+    assert "products" not in home
 
-    assert ticked.status_code == 200 and ticked.json()["in_public_preview"] is True
-    assert Product.objects.get(public_id=created["id"]).in_public_preview is True
+
+@pytest.mark.django_db
+def test_L1_B_05_in_public_preview_sent_by_staff_has_no_effect_either():
+    from django.contrib.auth import get_user_model
+    from rest_framework.test import APIClient
+
+    staff = get_user_model().objects.create_user(
+        username="employe1", password="Mdp-test-123", role="staff"
+    )
+    staff_client = APIClient()
+    staff_client.force_login(staff)
+    product = Product.objects.create(
+        name="Sac",
+        description="d",
+        price_xof=20_000,
+        commission_xof=4_000,
+        purchase_price_xof=10_000,
+        stock_available=3,
+    )
+
+    response = staff_client.patch(f"{URL}/{product.public_id}", {"in_public_preview": True})
+
+    assert response.status_code in (200, 400, 403)
+    product.refresh_from_db()
+    assert product.in_public_preview is False
 
 
 # --- Plan de test B1 (H1 : périmètre étendu aux médias produits) --------------------------

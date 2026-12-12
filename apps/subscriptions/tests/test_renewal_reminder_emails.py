@@ -109,3 +109,18 @@ def test_management_command(approved_seller, subscribe, capsys):
     call_command("send_renewal_reminders")
 
     assert "0 rappel(s) envoyé(s)." in capsys.readouterr().out
+
+
+# --- L2-B-17 (DEC-161/165-1) : aucun rappel pour une période remplacée ------------------------
+
+
+def test_L2_B_17_no_reminder_for_a_replaced_period(approved_seller, subscribe):
+    """Une période niveau 1 `replaced`, dont l'échéance tomberait dans la fenêtre de rappel
+    (DEC-149), ne doit jamais recevoir de rappel : elle est sortie de l'abonnement réel."""
+    replaced = _sub(subscribe, approved_seller, timedelta(days=3))
+    replaced.status = "replaced"
+    replaced.replaced_at = NOW
+    replaced.save(update_fields=["status", "replaced_at"])
+
+    assert send_renewal_reminders(NOW) == 0
+    assert mail.outbox == []

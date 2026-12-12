@@ -40,7 +40,6 @@ EDITABLE = (
     "price_xof",
     "commission_xof",
     "purchase_price_xof",
-    "in_public_preview",
     "visible_in_trial",
     "status",
 )
@@ -101,7 +100,6 @@ class AdminProductSerializer(serializers.ModelSerializer):
             "price_xof",
             "commission_xof",
             "purchase_price_xof",
-            "in_public_preview",
             "visible_in_trial",
             "category",
             "stock_available",

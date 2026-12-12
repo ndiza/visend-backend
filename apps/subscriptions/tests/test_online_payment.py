@@ -4,8 +4,10 @@ import hashlib
 import hmac
 import json
 import time
+from datetime import timedelta
 
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.audit.models import AuditEvent
@@ -119,6 +121,236 @@ def test_renewing_the_same_level_continues_after_the_current_period(
 
     renewed = Subscription.objects.get(payments__provider_reference=reference)
     assert renewed.starts_at == current.ends_at
+
+
+@pytest.mark.django_db
+def test_B1_an_online_renewal_during_grace_starts_on_payment_day_not_the_lapsed_due_date(
+    approved_seller, subscribe, seller_client, online
+):
+    """B1 (relecture 2/3) : la grâce ne compte comme période en cours que pour l'admin
+    (``after_current``). En ligne, pendant la grâce, un renouvellement démarre le jour du
+    paiement, comme s'il n'y avait pas de période en cours (comportement d'origine)."""
+    from datetime import timedelta
+
+    now = timezone.now()
+    subscribe(
+        approved_seller, 2, starts_at=now - timedelta(days=32), ends_at=now - timedelta(days=2)
+    )
+
+    _start(seller_client, approved_seller, level=2)
+    reference = SubscriptionPayment.objects.get(provider="bictorys").provider_reference
+
+    _notify(_paid(reference))
+
+    renewed = Subscription.objects.get(payments__provider_reference=reference)
+    assert renewed.starts_at > now - timedelta(minutes=1)  # aujourd'hui, pas l'échéance passée
+
+
+@pytest.mark.django_db
+def test_L2_B_07_online_upgrade_confirmed_by_webhook_pays_full_price(
+    approved_seller, subscribe, seller_client, online
+):
+    """DEC-161 : une montée en ligne paie le prix plein, démarre à l'instant de l'avis, dure
+    un mois, et remplace l'ancien niveau (pas une période ancrée sur l'ancienne échéance)."""
+    from apps.subscriptions.models import SubscriptionPlan
+
+    current = subscribe(approved_seller, 1)
+
+    _start(seller_client, approved_seller, level=3)
+    payment = SubscriptionPayment.objects.get(provider="bictorys")
+    assert payment.amount_xof == SubscriptionPlan.objects.get(level=3).price_xof
+
+    _notify(_paid(payment.provider_reference, amount=payment.amount_xof, event="evt-upgrade"))
+
+    upgraded = payment.subscription
+    upgraded.refresh_from_db()
+    assert upgraded.status == "active"
+    current.refresh_from_db()
+    assert current.status == "replaced"
+
+
+@pytest.mark.django_db
+def test_L2_B_08_the_amount_sent_to_the_provider_is_always_the_full_price_never_a_prorata(
+    approved_seller, subscribe, seller_client, online
+):
+    from apps.subscriptions.models import SubscriptionPlan
+
+    subscribe(
+        approved_seller,
+        1,
+        starts_at=timezone.now() - timedelta(days=15),
+        ends_at=timezone.now() + timedelta(days=15),
+    )
+
+    _start(seller_client, approved_seller, level=3)
+
+    payment = SubscriptionPayment.objects.get(provider="bictorys")
+    assert payment.amount_xof == SubscriptionPlan.objects.get(level=3).price_xof
+
+
+@pytest.mark.django_db
+def test_L2_B_14_a_replayed_notification_does_not_activate_twice(
+    approved_seller, seller_client, online
+):
+    _start(seller_client, approved_seller)
+    payment = SubscriptionPayment.objects.get()
+
+    _notify(_paid(payment.provider_reference, event="evt-dup"))
+    _notify(_paid(payment.provider_reference, event="evt-dup"))  # même avis, rejoué
+
+    assert Subscription.objects.filter(status="active").count() == 1
+
+
+@pytest.mark.django_db
+def test_L2_B_15_a_pending_payment_with_a_legacy_ends_at_is_still_activated(
+    approved_seller, subscribe, seller_client, online
+):
+    """H-16 : un paiement « en attente » créé avant la mise en ligne de ce lot, avec `ends_at`
+    déjà fixé selon l'ancienne règle DEC-130, est activé selon les termes acceptés au paiement
+    (branche historique transitoire, pas une régression)."""
+    current = subscribe(approved_seller, 1)
+    _start(seller_client, approved_seller, level=3)
+    payment = SubscriptionPayment.objects.get(provider="bictorys")
+    # Simule une demande créée sous l'ancienne règle : échéance déjà fixée à l'ancienne.
+    Subscription.objects.filter(pk=payment.subscription_id).update(ends_at=current.ends_at)
+
+    _notify(_paid(payment.provider_reference, amount=payment.amount_xof, event="evt-legacy"))
+
+    payment.refresh_from_db()
+    assert payment.status == "succeeded"
+    upgraded = payment.subscription
+    upgraded.refresh_from_db()
+    assert upgraded.ends_at == current.ends_at  # activé selon les termes acceptés au paiement
+
+
+@pytest.mark.django_db
+def test_B1_a_stale_renewal_quote_does_not_erase_a_meanwhile_confirmed_upgrade(
+    approved_seller, subscribe, seller_client, admin_user, online
+):
+    """B1 (relecture) : le vendeur ouvre un lien de renouvellement au niveau 2 (devis
+    ``renew``) ; avant de payer, une montée au niveau 3 est confirmée par un autre biais
+    (admin). Le paiement du premier lien arrive ensuite : le calcul à jour voudrait
+    remplacer la période niveau 3 (devenu une « descente » vers le niveau 2), ce que le
+    devis d'origine n'annonçait pas. Rien n'est remplacé ; l'argent est pris, la demande
+    annulée, l'admin prévenu."""
+    import re
+
+    from django.core import mail
+
+    from apps.subscriptions.services import activate_subscription
+
+    approved_seller.user.email = "awa@example.com"
+    approved_seller.user.save()
+    admin_user.email = "admin@example.com"
+    admin_user.save()
+    subscribe(approved_seller, 2)
+    _start(seller_client, approved_seller, level=2)
+    payment = SubscriptionPayment.objects.get(provider="bictorys")
+    pending = payment.subscription
+    assert pending.quoted_kind == "renew"
+    assert pending.quoted_current_level == 2
+
+    upgraded = activate_subscription(
+        approved_seller,
+        admin=admin_user,
+        level=3,
+        months=1,
+        start="now",
+        method="wave",
+        reference="WV-MEANTIME",
+    )
+
+    _notify(_paid(payment.provider_reference, amount=payment.amount_xof, event="evt-stale"))
+
+    payment.refresh_from_db()
+    pending.refresh_from_db()
+    upgraded.refresh_from_db()
+    assert payment.status == "succeeded"  # l'argent est pris
+    assert pending.status == "cancelled"  # rien n'est activé à sa place
+    assert upgraded.status == "active"  # la montée au niveau 3 n'est jamais perdue
+    assert AuditEvent.objects.filter(action="subscription.quote_stale_cancelled").exists()
+    assert catalog_access_for(approved_seller).level == 3
+    # I1 (relecture 2/3) : l'argent pris sans activation prévient réellement quelqu'un.
+    assert len(mail.outbox) == 2
+    admin_mail = next(m for m in mail.outbox if m.to == ["admin@example.com"])
+    seller_mail = next(m for m in mail.outbox if m.to == ["awa@example.com"])
+    assert str(payment.amount_xof) in admin_mail.body
+    assert payment.provider_reference in admin_mail.body
+    assert "régulariser" in admin_mail.body.lower()
+    assert str(payment.amount_xof) in seller_mail.body
+    assert "reçu" in seller_mail.body.lower()
+    assert not re.search(r"DEC-\d+|PD-\d+", seller_mail.body)
+
+
+@pytest.mark.django_db
+def test_I1_a_payment_cashed_too_late_notifies_admins_and_the_seller(
+    approved_seller, subscribe, seller_client, online, admin_user
+):
+    """I1 (relecture 2/3) : paiement encaissé mais rien activé (branche historique H-16,
+    payé après l'échéance visée). Même notification que pour un devis périmé."""
+    import re
+
+    from django.core import mail
+
+    approved_seller.user.email = "awa@example.com"
+    approved_seller.user.save()
+    admin_user.email = "admin@example.com"
+    admin_user.save()
+    subscribe(approved_seller, 1)
+    _start(seller_client, approved_seller, level=3)
+    payment = SubscriptionPayment.objects.get(provider="bictorys")
+    # Simule une demande créée sous l'ancienne règle, dont l'échéance visée est déjà passée.
+    Subscription.objects.filter(pk=payment.subscription_id).update(
+        ends_at=timezone.now() - timedelta(minutes=5)
+    )
+
+    _notify(_paid(payment.provider_reference, amount=payment.amount_xof, event="evt-too-late"))
+
+    payment.refresh_from_db()
+    pending = payment.subscription
+    pending.refresh_from_db()
+    assert payment.status == "succeeded"  # l'argent est pris
+    assert pending.status == "cancelled"
+    assert AuditEvent.objects.filter(action="subscription.upgrade_paid_too_late").exists()
+    assert len(mail.outbox) == 2
+    admin_mail = next(m for m in mail.outbox if m.to == ["admin@example.com"])
+    seller_mail = next(m for m in mail.outbox if m.to == ["awa@example.com"])
+    assert str(payment.amount_xof) in admin_mail.body
+    assert payment.provider_reference in admin_mail.body
+    assert "régulariser" in admin_mail.body.lower()
+    assert str(payment.amount_xof) in seller_mail.body
+    assert "reçu" in seller_mail.body.lower()
+    assert not re.search(r"DEC-\d+|PD-\d+", seller_mail.body)
+
+
+@pytest.mark.django_db
+def test_I1_an_email_failure_does_not_block_the_cancellation_already_decided(
+    approved_seller, subscribe, seller_client, online, admin_user, monkeypatch
+):
+    """Un échec d'envoi ne doit jamais remettre en cause l'annulation déjà décidée (argent
+    pris, abonnement annulé) ; il est seulement journalisé."""
+    from apps.subscriptions import online as online_module
+
+    approved_seller.user.email = "awa@example.com"
+    approved_seller.user.save()
+    admin_user.email = "admin@example.com"
+    admin_user.save()
+    monkeypatch.setattr(online_module, "send_action_email", lambda **kwargs: False)
+    subscribe(approved_seller, 1)
+    _start(seller_client, approved_seller, level=3)
+    payment = SubscriptionPayment.objects.get(provider="bictorys")
+    Subscription.objects.filter(pk=payment.subscription_id).update(
+        ends_at=timezone.now() - timedelta(minutes=5)
+    )
+
+    outcome = _notify(_paid(payment.provider_reference, amount=payment.amount_xof))
+
+    assert outcome.status_code == 200
+    payment.refresh_from_db()
+    assert payment.status == "succeeded"
+    payment.subscription.refresh_from_db()
+    assert payment.subscription.status == "cancelled"
+    assert AuditEvent.objects.filter(action="subscription.manual_review_alert_failed").exists()
 
 
 @pytest.mark.django_db

@@ -12,7 +12,7 @@ from apps.integrations import bictorys, saspay
 from apps.integrations.saspay import logger as saspay_logger
 from apps.subscriptions.models import Subscription, SubscriptionPlan, TrainingLink
 from apps.subscriptions.online import is_available as online_payment_available
-from apps.subscriptions.proration import quotes_for
+from apps.subscriptions.periods import quotes_for
 from apps.subscriptions.selectors import catalog_access_for, renewal_reminder
 from apps.subscriptions.welcome import mark_welcome_seen, show_welcome
 
@@ -90,7 +90,7 @@ class SellerSubscriptionRowSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Subscription
-        fields = ["level", "price_xof", "starts_at", "ends_at", "status", "payments"]
+        fields = ["level", "price_xof", "starts_at", "ends_at", "status", "replaced_at", "payments"]
 
     def get_payments(self, sub) -> list[dict]:
         # DEC-125 : chaque paiement réussi a un reçu, numéroté dans l'ordre des paiements.
@@ -181,6 +181,11 @@ class QuoteSerializer(serializers.Serializer):
     amount_due_xof = serializers.IntegerField()
     starts_at = serializers.DateTimeField(allow_null=True)
     ends_at = serializers.DateTimeField(allow_null=True)
+    current_level = serializers.IntegerField(allow_null=True)
+    lost_until = serializers.DateTimeField(
+        allow_null=True,
+        help_text="DEC-165 (1) : fin de la période payée la plus lointaine, perdue si confirmé",
+    )
     allowed = serializers.BooleanField(help_text="DEC-138 : false si descente avant 3 mois")
     available_from = serializers.DateTimeField(
         allow_null=True, help_text="DEC-138 : date à partir de laquelle la descente est possible"

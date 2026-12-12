@@ -206,6 +206,18 @@ FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173").rstrip("/
 PHONE_CODE_TTL_SECONDS = 10 * 60
 PHONE_CODE_MAX_ATTEMPTS = 5
 PHONE_CODE_RESEND_SECONDS = 60
+# Code de changement de compte de versement (DEC-158) : PROPOSITION — NON VALIDÉE (Q-4).
+PAYOUT_CODE_TTL_SECONDS = int(os.environ.get("PAYOUT_CODE_TTL_SECONDS", 15 * 60))
+PAYOUT_CODE_MAX_ATTEMPTS = int(os.environ.get("PAYOUT_CODE_MAX_ATTEMPTS", 5))
+PAYOUT_CODE_RESEND_SECONDS = int(os.environ.get("PAYOUT_CODE_RESEND_SECONDS", 60))
+# Plafonds de protection du changement de compte de versement (relecture, devsecops) :
+# PROPOSITION — NON VALIDÉE. Comptés en base (journal d'audit), jamais en cache.
+PAYOUT_CHANGE_MAX_CODES_PER_DAY = int(os.environ.get("PAYOUT_CHANGE_MAX_CODES_PER_DAY", 3))
+PAYOUT_CHANGE_MAX_FAILURES_PER_DAY = int(os.environ.get("PAYOUT_CHANGE_MAX_FAILURES_PER_DAY", 10))
+PAYOUT_PASSWORD_MAX_FAILURES = int(os.environ.get("PAYOUT_PASSWORD_MAX_FAILURES", 5))
+PAYOUT_PASSWORD_LOCKOUT_SECONDS = int(os.environ.get("PAYOUT_PASSWORD_LOCKOUT_SECONDS", 3600))
+# Lien WhatsApp de l'e-mail d'alerte « compte de versement modifié ».
+SUPPORT_WHATSAPP_NUMBER = os.environ.get("SUPPORT_WHATSAPP_NUMBER", "")
 # URL de l'admin Django (réservée aux superutilisateurs, voir backend-architecture §10).
 DJANGO_ADMIN_URL = env("DJANGO_ADMIN_URL", "django-admin/")
 

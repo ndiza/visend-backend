@@ -1,5 +1,6 @@
 """Authentification par session, même origine (ADR-0006) et vérification des vendeurs (DEC-75)."""
 
+from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.decorators import method_decorator
@@ -13,10 +14,14 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.accounts.models import SellerProfile
+from apps.accounts.selectors import payout_hold_until
 from apps.accounts.services import (
     AccountError,
     confirm_email,
+    confirm_payout_change,
     register_seller,
+    request_payout_change,
+    resend_payout_change_code,
     reset_password,
     send_email_confirmation,
     send_password_reset,
@@ -26,6 +31,7 @@ from apps.accounts.services import (
     verify_phone,
 )
 from apps.core.exceptions import error_response
+from apps.core.masking import mask_email, mask_phone
 from apps.core.permissions import IsSeller
 from apps.integrations.sms import SmsUnavailableError
 
@@ -33,6 +39,13 @@ _ERROR_STATUS = {
     "phone_taken": status.HTTP_409_CONFLICT,
     "email_taken": status.HTTP_409_CONFLICT,
     "code_resend_too_soon": 429,
+    "account_suspended": status.HTTP_403_FORBIDDEN,
+    "payout_change_requires_confirmation": status.HTTP_409_CONFLICT,
+    "no_payout_account": status.HTTP_409_CONFLICT,
+    "no_pending_change": status.HTTP_404_NOT_FOUND,
+    "payout_change_locked": 429,
+    "payout_password_locked": 429,
+    "payout_change_in_progress": status.HTTP_409_CONFLICT,
 }
 
 
@@ -79,6 +92,9 @@ def me_payload(user) -> dict:
             "phone_verified": profile.phone_verified_at is not None,
             "documents_submitted": bool(profile.id_document) and bool(profile.payout_phone),
             "payout_wallet": profile.payout_wallet,
+            # DEC-158 : blocage de 72 h après un changement de compte, numéro masqué.
+            "payout_hold_until": payout_hold_until(profile),
+            "payout_phone_masked": mask_phone(profile.payout_phone) if profile.payout_phone else "",
         }
     return data
 
@@ -301,6 +317,110 @@ class SellerPayoutAccountView(APIView):
             set_payout_account(request.user.seller_profile, **payload.validated_data)
         except AccountError as exc:
             return _account_error(request, exc)
+        return Response(me_payload(request.user))
+
+
+_PayoutChangeResponseSerializer = inline_serializer(
+    name="PayoutAccountChangeResponse",
+    fields={
+        "changed": serializers.BooleanField(),
+        "email_hint": serializers.CharField(required=False),
+        "expires_at": serializers.DateTimeField(required=False),
+        "resend_after_seconds": serializers.IntegerField(required=False),
+    },
+)
+
+
+def _payout_change_response(request, change) -> Response:
+    if change is None:
+        return Response({"changed": False})
+    return Response(
+        {
+            "changed": True,
+            "email_hint": mask_email(request.user.email),
+            "expires_at": change.expires_at,
+            "resend_after_seconds": settings.PAYOUT_CODE_RESEND_SECONDS,
+        },
+        status=status.HTTP_202_ACCEPTED,
+    )
+
+
+def _payout_code_error(request, exc: AccountError) -> Response:
+    if exc.code == "email_unavailable":
+        return error_response(request, 503, exc.code, exc.message, exc.details)
+    return _account_error(request, exc)
+
+
+class PayoutAccountChangeRequestSerializer(serializers.Serializer):
+    wallet = serializers.ChoiceField(SellerProfile.PayoutWallet.choices)
+    phone = serializers.CharField(max_length=30)
+    account_name = serializers.CharField(max_length=150)
+    password = serializers.CharField(write_only=True, max_length=128)
+
+
+class SellerPayoutAccountChangeView(APIView):
+    """DEC-158 : changement d'un compte de versement déjà enregistré (mot de passe puis code)."""
+
+    permission_classes = [IsSeller]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
+
+    @extend_schema(
+        request=PayoutAccountChangeRequestSerializer, responses=_PayoutChangeResponseSerializer
+    )
+    def post(self, request):
+        payload = PayoutAccountChangeRequestSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        try:
+            change = request_payout_change(
+                request.user.seller_profile,
+                password=data["password"],
+                wallet=data["wallet"],
+                phone=data["phone"],
+                account_name=data["account_name"],
+            )
+        except AccountError as exc:
+            return _payout_code_error(request, exc)
+        return _payout_change_response(request, change)
+
+
+class SellerPayoutAccountChangeResendView(APIView):
+    permission_classes = [IsSeller]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
+
+    @extend_schema(request=None, responses=_PayoutChangeResponseSerializer)
+    def post(self, request):
+        try:
+            change = resend_payout_change_code(request.user.seller_profile)
+        except AccountError as exc:
+            return _payout_code_error(request, exc)
+        return _payout_change_response(request, change)
+
+
+class PayoutAccountChangeConfirmSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=10)
+
+
+class SellerPayoutAccountChangeConfirmView(APIView):
+    permission_classes = [IsSeller]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
+
+    @extend_schema(request=PayoutAccountChangeConfirmSerializer, responses=_MeSerializer)
+    def post(self, request):
+        payload = PayoutAccountChangeConfirmSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            updated = confirm_payout_change(
+                request.user.seller_profile, code=payload.validated_data["code"]
+            )
+        except AccountError as exc:
+            return _account_error(request, exc)
+        # `request.user.seller_profile` est en cache depuis le début de la requête : on y
+        # remet le profil à jour pour que `me_payload` reflète le changement.
+        request.user.seller_profile = updated
         return Response(me_payload(request.user))
 
 

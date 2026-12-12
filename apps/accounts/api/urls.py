@@ -20,6 +20,21 @@ urlpatterns = [
     path("auth/password/forgot", views.PasswordForgotView.as_view(), name="auth-password-forgot"),
     path("auth/password/reset", views.PasswordResetView.as_view(), name="auth-password-reset"),
     path("seller/payout-account", views.SellerPayoutAccountView.as_view(), name="seller-payout"),
+    path(
+        "seller/payout-account/change",
+        views.SellerPayoutAccountChangeView.as_view(),
+        name="seller-payout-change",
+    ),
+    path(
+        "seller/payout-account/change/resend",
+        views.SellerPayoutAccountChangeResendView.as_view(),
+        name="seller-payout-change-resend",
+    ),
+    path(
+        "seller/payout-account/change/confirm",
+        views.SellerPayoutAccountChangeConfirmView.as_view(),
+        name="seller-payout-change-confirm",
+    ),
     path("auth/phone/resend", views.PhoneResendView.as_view(), name="auth-phone-resend"),
     path("auth/phone/verify", views.PhoneVerifyView.as_view(), name="auth-phone-verify"),
     path(
