@@ -1,0 +1,294 @@
+"""Paiement en ligne des abonnements par MoneyFusion (DEC-169). MoneyFusion est simulé.
+
+Documentation publique docs.moneyfusion.net/fr/webapi, lue le 12/12/2026 — jamais vérifiée en
+conditions réelles. L'avis (webhook) n'est pas signé : seul le `tokenPay` sert de signal, l'état
+est toujours relu chez MoneyFusion avant toute activation (voir `apps.subscriptions.online`)."""
+
+import pytest
+from rest_framework.test import APIClient
+
+from apps.accounts.models import SellerProfile
+from apps.audit.models import AuditEvent
+from apps.integrations import moneyfusion
+from apps.subscriptions.models import Subscription, SubscriptionPayment
+from apps.subscriptions.selectors import catalog_access_for
+
+CHECKOUT = "/api/v1/seller/subscriptions/checkout"
+SYNC = "/api/v1/seller/subscriptions/sync"
+WEBHOOK = "/api/v1/webhooks/moneyfusion"
+
+
+@pytest.fixture
+def gateway(settings, monkeypatch):
+    """MoneyFusion simulé : pages de paiement créées et état renvoyé par payment_status."""
+    settings.PAYMENT_PROVIDER = "moneyfusion"
+    settings.MONEYFUSION_API_URL = "https://pay.moneyfusion.net/api/v1/marchand-test/money"
+    state = {"tokens": {}, "created": []}
+
+    def fake_create(**kwargs):
+        token = f"token-{len(state['created']) + 1}"
+        state["created"].append(kwargs)
+        state["tokens"][token] = {"status": "pending", "amount": None, "method": ""}
+        return {"link": f"https://pay.moneyfusion.net/{token}", "token": token}
+
+    def fake_status(token):
+        return state["tokens"][token]
+
+    monkeypatch.setattr(moneyfusion, "create_checkout", fake_create)
+    monkeypatch.setattr(moneyfusion, "payment_status", fake_status)
+    return state
+
+
+def _event(token="token-1", event="payin.session.completed"):  # noqa: S107 (jeton de test)
+    return {"event": event, "tokenPay": token}
+
+
+# --- Adaptateur (sans base de données)
+
+
+def test_dec169_the_api_url_must_be_https(settings):
+    settings.MONEYFUSION_API_URL = "http://pay.moneyfusion.net/api/v1/marchand/money"
+
+    with pytest.raises(moneyfusion.MoneyfusionUnavailableError, match="HTTPS"):
+        moneyfusion.create_checkout(
+            amount_xof=1000,
+            reference="ref-1",
+            return_url="https://app/ok",
+            webhook_url="https://app/webhooks/moneyfusion",
+            customer={"name": "A", "phone": "770000000"},
+            description="Test",
+        )
+
+
+def test_dec169_the_secret_api_url_is_never_logged_on_an_http_error(settings, monkeypatch, caplog):
+    settings.MONEYFUSION_API_URL = "https://pay.moneyfusion.net/api/v1/marchand-secret-xyz/money"
+
+    import urllib.error
+
+    def fake_urlopen(request, timeout=20):
+        raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, None)
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    with caplog.at_level("WARNING"), pytest.raises(moneyfusion.MoneyfusionUnavailableError):
+        moneyfusion.create_checkout(
+            amount_xof=1000,
+            reference="ref-1",
+            return_url="https://app/ok",
+            webhook_url="https://app/webhooks/moneyfusion",
+            customer={"name": "A", "phone": "770000000"},
+            description="Test",
+        )
+    assert "marchand-secret-xyz" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (14900, 14900),
+        ("14900", 14900),
+        ("14900.0", 14900),
+        (14900.0, 14900),
+        ("14900.50", None),
+        (14900.5, None),
+        (None, None),
+        ("", None),
+        ("abc", None),
+        (True, None),
+    ],
+)
+def test_dec169_amounts_are_parsed_defensively_never_as_floats(value, expected):
+    assert moneyfusion.parse_amount_xof(value) == expected
+
+
+# --- Parcours complet
+
+
+@pytest.mark.django_db
+def test_dec169_pay_with_moneyfusion_then_the_notice_rereads_and_activates(
+    approved_seller, seller_client, gateway
+):
+    response = seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+
+    assert response.status_code == 201
+    assert response.json()["checkout_url"] == "https://pay.moneyfusion.net/token-1"
+    assert gateway["created"][0]["amount_xof"] == 14_900
+    assert gateway["created"][0]["return_url"].endswith("/app/abonnement?paiement=ok")
+    payment = SubscriptionPayment.objects.get()
+    assert (payment.provider, payment.provider_reference) == ("moneyfusion", "token-1")
+
+    gateway["tokens"]["token-1"] = {"status": "paid", "amount": 14_900, "method": "wave"}
+    response = APIClient().post(WEBHOOK, _event(), format="json")
+
+    assert response.status_code == 200
+    access = catalog_access_for(approved_seller)
+    assert (access.subscription_state, access.level) == ("active", 2)
+    payment.refresh_from_db()
+    assert payment.status == "succeeded"
+    assert AuditEvent.objects.filter(action="subscription.paid_online").exists()
+
+
+@pytest.mark.django_db
+def test_dec169_a_completed_notice_but_still_pending_on_reread_changes_nothing(
+    approved_seller, seller_client, gateway
+):
+    seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+
+    # L'avis dit « completed », mais la relecture chez MoneyFusion dit encore « pending ».
+    response = APIClient().post(WEBHOOK, _event(), format="json")
+
+    assert response.status_code == 200
+    assert SubscriptionPayment.objects.get().status == "pending"
+    assert catalog_access_for(approved_seller).subscription_state == "none"
+
+
+@pytest.mark.django_db
+def test_dec169_a_different_amount_on_reread_is_never_activated(
+    approved_seller, seller_client, gateway
+):
+    seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+    gateway["tokens"]["token-1"] = {"status": "paid", "amount": 1, "method": "wave"}
+
+    response = APIClient().post(WEBHOOK, _event(), format="json")
+
+    assert response.status_code == 200
+    assert SubscriptionPayment.objects.get().status == "pending"
+    assert catalog_access_for(approved_seller).subscription_state == "none"
+
+
+@pytest.mark.django_db
+def test_dec169_a_forged_or_unknown_notice_has_no_effect(approved_seller, seller_client, gateway):
+    seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+    gateway["tokens"]["token-1"] = {"status": "paid", "amount": 14_900, "method": "wave"}
+
+    # Jeton inconnu : jamais relu chez MoneyFusion, aucun effet.
+    response = APIClient().post(WEBHOOK, _event(token="jeton-invente"), format="json")
+    assert response.status_code == 200
+    assert SubscriptionPayment.objects.get().status == "pending"
+
+    # Événement non documenté : ignoré, aucun effet, même si le jeton est le bon.
+    response = APIClient().post(
+        WEBHOOK, {"event": "webhook.inconnu", "tokenPay": "token-1"}, format="json"
+    )
+    assert response.status_code == 200
+    assert SubscriptionPayment.objects.get().status == "pending"
+
+
+@pytest.mark.django_db
+def test_dec169_a_replayed_notice_has_no_effect(approved_seller, seller_client, gateway):
+    seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+    gateway["tokens"]["token-1"] = {"status": "paid", "amount": 14_900, "method": "wave"}
+
+    APIClient().post(WEBHOOK, _event(), format="json")
+    APIClient().post(WEBHOOK, _event(), format="json")  # rejoué : aucun second effet
+
+    assert Subscription.objects.filter(status="active").count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("status", ["failure", "no paid"])
+def test_dec169_a_failure_or_no_paid_status_is_never_closed_automatically(
+    approved_seller, seller_client, gateway, status
+):
+    """Leçon SasPay (12/12/2026) : un paiement que le client peut encore régler n'est jamais
+    clôturé ; la documentation ne dit pas si `failure`/`no paid` sont définitifs."""
+    seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+    gateway["tokens"]["token-1"] = {"status": status, "amount": None, "method": ""}
+
+    APIClient().post(WEBHOOK, _event(event="payin.session.cancelled"), format="json")
+
+    assert SubscriptionPayment.objects.get().status == "pending"
+    assert Subscription.objects.get().status == "pending"
+
+
+@pytest.mark.django_db
+def test_dec169_a_payment_that_failed_then_succeeds_is_still_activated(
+    approved_seller, seller_client, gateway
+):
+    seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+    payment = SubscriptionPayment.objects.get()
+    gateway["tokens"]["token-1"] = {"status": "failure", "amount": None, "method": ""}
+    APIClient().post(WEBHOOK, _event(event="payin.session.cancelled"), format="json")
+
+    gateway["tokens"]["token-1"] = {
+        "status": "paid",
+        "amount": payment.amount_xof,
+        "method": "wave",
+    }
+    APIClient().post(WEBHOOK, _event(event="payin.session.completed"), format="json")
+
+    assert SubscriptionPayment.objects.get().status == "succeeded"
+    assert Subscription.objects.get().status == "active"
+
+
+@pytest.mark.django_db
+def test_dec169_a_pending_status_is_left_untouched(approved_seller, seller_client, gateway):
+    seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+
+    APIClient().post(WEBHOOK, _event(event="payin.session.pending"), format="json")
+
+    assert SubscriptionPayment.objects.get().status == "pending"
+    assert Subscription.objects.get().status == "pending"
+
+
+@pytest.mark.django_db
+def test_dec169_an_unreachable_moneyfusion_leaves_the_payment_untouched(
+    approved_seller, seller_client, gateway, monkeypatch
+):
+    seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+
+    def unreachable(token):
+        raise moneyfusion.MoneyfusionUnavailableError("MoneyFusion est injoignable.")
+
+    monkeypatch.setattr(moneyfusion, "payment_status", unreachable)
+
+    response = APIClient().post(WEBHOOK, _event(), format="json")
+
+    assert response.status_code == 200
+    assert SubscriptionPayment.objects.get().status == "pending"
+
+
+@pytest.mark.django_db
+def test_dec169_back_from_checkout_the_seller_sync_reads_only_their_payments(
+    approved_seller, seller_client, gateway, make_seller, admin_user
+):
+    other = make_seller(phone="+221770000099")
+    from django.utils import timezone
+
+    other.status = SellerProfile.Status.APPROVED
+    other.reviewed_by, other.reviewed_at = admin_user, timezone.now()
+    other.save()
+    seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+    seller_client(other).post(CHECKOUT, {"level": 1}, format="json")
+    gateway["tokens"]["token-1"] = {"status": "paid", "amount": 14_900, "method": "wave"}
+    gateway["tokens"]["token-2"] = {"status": "paid", "amount": 9_900, "method": "wave"}
+
+    assert seller_client(approved_seller).post(SYNC).status_code == 204
+
+    assert catalog_access_for(approved_seller).subscription_state == "active"
+    other_payment = SubscriptionPayment.objects.get(provider_reference="token-2")
+    assert other_payment.status == "pending"  # l'autre vendeur n'est pas touché
+
+
+@pytest.mark.django_db
+def test_dec169_an_upgrade_through_moneyfusion_charges_the_prorata(
+    approved_seller, seller_client, gateway, subscribe
+):
+    subscribe(approved_seller, 2)
+
+    seller_client(approved_seller).post(CHECKOUT, {"level": 3}, format="json")
+
+    assert 0 < gateway["created"][0]["amount_xof"] < 5_000  # DEC-130 : différence au prorata
+
+
+@pytest.mark.django_db
+def test_dec169_without_moneyfusion_configured_online_payment_is_off(
+    approved_seller, seller_client, settings
+):
+    settings.PAYMENT_PROVIDER = "moneyfusion"
+    settings.MONEYFUSION_API_URL = ""
+
+    access = seller_client(approved_seller).get("/api/v1/seller/access").json()
+    response = seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+
+    assert access["online_payment"] is False
+    assert response.status_code == 503

@@ -1,13 +1,20 @@
-"""Paiement en ligne des abonnements (DEC-124 Bictorys, DEC-133 SasPay).
+"""Paiement en ligne des abonnements (DEC-124 Bictorys, DEC-133 SasPay, DEC-169 MoneyFusion).
 
-Le prestataire actif est choisi par PAYMENT_PROVIDER (« bictorys » ou « saspay »).
+Le prestataire actif est choisi par PAYMENT_PROVIDER (« bictorys », « saspay » ou
+« moneyfusion »). Depuis DEC-169, MoneyFusion remplace SasPay en production ; SasPay et
+Bictorys restent branchés en réserve, inactifs.
 1. Le vendeur choisit un niveau : on crée un abonnement « en attente » (sans échéance,
    DEC-161) et son paiement « en attente », puis la page de paiement du prestataire (Wave,
    Orange Money, carte).
-2. Le prestataire nous avise (webhook authentifié, enregistré une seule fois) :
+2. Le prestataire nous avise (webhook authentifié ou simple signal, enregistré une seule
+   fois) :
    - Bictorys : montant et devise de l'avis recontrôlés, puis activation ;
    - SasPay : l'avis n'est qu'un signal ; l'état de chaque paiement en attente est relu chez
      SasPay avec notre clé (source de vérité) avant activation.
+   - MoneyFusion : l'avis n'est pas signé (aucune signature documentée) ; il n'est qu'un
+     signal, et seulement si son `tokenPay` correspond à un paiement MoneyFusion en attente.
+     L'état est alors relu chez MoneyFusion (`paiementNotif/{token}`, source de vérité), et le
+     montant recontrôlé, avant toute activation.
    - DEC-168 : même niveau, renouvellement enchaîné à la fin de la période payée la plus
      lointaine (DEC-124) ; niveau supérieur, effet immédiat jusqu'à la même échéance (avance
      comprise), seule la différence de prix pour le temps restant est due ; niveau inférieur,
@@ -34,7 +41,7 @@ from django.utils import timezone
 
 from apps.accounts.models import SellerProfile
 from apps.audit.services import record
-from apps.integrations import bictorys, saspay
+from apps.integrations import bictorys, moneyfusion, saspay
 from apps.integrations.email import send_action_email
 from apps.integrations.models import ProviderEvent
 from apps.subscriptions.models import Subscription, SubscriptionPayment, SubscriptionPlan
@@ -50,17 +57,27 @@ from apps.subscriptions.services import SubscriptionError, has_pending_payment
 from apps.subscriptions.welcome import schedule_welcome_email
 
 PROVIDER = "bictorys"  # nom historique, gardé pour les paiements Bictorys
-BICTORYS, SASPAY = "bictorys", "saspay"
+BICTORYS, SASPAY, MONEYFUSION = "bictorys", "saspay", "moneyfusion"
 SASPAY_RECONCILE_WINDOW_DAYS = 2  # paiements en attente relus chez SasPay
+MONEYFUSION_RECONCILE_WINDOW_DAYS = 2  # paiements en attente relus chez MoneyFusion
 
 
 def active_provider() -> str:
-    return SASPAY if settings.PAYMENT_PROVIDER == SASPAY else BICTORYS
+    if settings.PAYMENT_PROVIDER == MONEYFUSION:
+        return MONEYFUSION
+    if settings.PAYMENT_PROVIDER == SASPAY:
+        return SASPAY
+    return BICTORYS
 
 
 def is_available() -> bool:
     """Le paiement en ligne est-il proposé ? (sinon, l'interface propose WhatsApp)"""
-    return saspay.is_configured() if active_provider() == SASPAY else bictorys.is_configured()
+    provider = active_provider()
+    if provider == MONEYFUSION:
+        return moneyfusion.is_configured()
+    if provider == SASPAY:
+        return saspay.is_configured()
+    return bictorys.is_configured()
 
 
 def start_checkout(seller: SellerProfile, level: int) -> str:
@@ -80,6 +97,11 @@ def start_checkout(seller: SellerProfile, level: int) -> str:
         # DEC-166 : relit d'abord chez SasPay, pour qu'une session expirée ou payée entre-temps
         # ne bloque pas le vendeur (appel réseau hors transaction).
         reconcile_saspay(seller)
+    elif provider == MONEYFUSION and has_pending_payment(seller, now):
+        # DEC-166, même mécanisme que SasPay : relit d'abord chez MoneyFusion, pour qu'un
+        # paiement payé ou annulé entre-temps ne bloque pas le vendeur (appel réseau hors
+        # transaction).
+        reconcile_moneyfusion(seller)
     offer = quote(seller, plan, now)
     if offer.amount_due_xof <= 0:
         raise SubscriptionError("unknown_level", "Ce changement de niveau n'est pas possible.")
@@ -112,6 +134,26 @@ def start_checkout(seller: SellerProfile, level: int) -> str:
             amount_xof=offer.amount_due_xof,
         )
     back = f"{settings.FRONTEND_URL}/app/abonnement"
+    if provider == MONEYFUSION:
+        try:
+            checkout = moneyfusion.create_checkout(
+                amount_xof=offer.amount_due_xof,
+                reference=reference,
+                return_url=f"{back}?paiement=ok",
+                # Aucune adresse publique du backend n'existe dans les réglages (vérifié dans
+                # config/settings) : on réutilise FRONTEND_URL, même domaine en production,
+                # comme SasPay le fait pour return_url. À confirmer en conditions réelles.
+                webhook_url=f"{settings.FRONTEND_URL}/api/v1/webhooks/moneyfusion",
+                customer={"name": seller.full_name, "phone": seller.phone},
+                description=f"Abonnement Access Digital Groupe - Niveau {plan.level}",
+            )
+        except moneyfusion.MoneyfusionUnavailableError as exc:
+            _close(reference, failed=True, provider=MONEYFUSION)
+            raise SubscriptionError("online_payment_unavailable", str(exc)) from exc
+        # Le jeton MoneyFusion devient la référence : c'est lui qu'on relit chez MoneyFusion.
+        payment.provider_reference = checkout["token"]
+        payment.save(update_fields=["provider_reference", "updated_at"])
+        return checkout["link"]
     if provider == SASPAY:
         try:
             checkout = saspay.create_checkout(
@@ -315,6 +357,71 @@ def _notify_payment_needs_manual_review(
         )
         if not sent:
             record(None, "subscription.manual_review_alert_failed", seller, after={"to": "seller"})
+
+
+def handle_moneyfusion_webhook(payload: dict) -> str:
+    """Avis MoneyFusion (DEC-169) : non signé (aucune signature documentée), un simple signal.
+    N'agit que si `tokenPay` correspond à un paiement MoneyFusion encore en attente ; l'état est
+    alors relu chez MoneyFusion (source de vérité) avant toute activation ou clôture — le
+    contenu de l'avis lui-même (statut, montant) n'est jamais utilisé pour décider."""
+    token = str(payload.get("tokenPay") or "")
+    event_type = str(payload.get("event") or "")
+    valid_events = {
+        "payin.session.pending",
+        "payin.session.completed",
+        "payin.session.cancelled",
+    }
+    if not token or event_type not in valid_events:
+        return "ignored"
+    event_id = f"{token}:{event_type}"
+    try:
+        with transaction.atomic():
+            event = ProviderEvent.objects.create(
+                provider=MONEYFUSION, event_id=event_id, event_type=event_type, payload=payload
+            )
+    except IntegrityError:
+        return "duplicate"  # avis rejoué : aucun effet
+    exists = SubscriptionPayment.objects.filter(
+        provider=MONEYFUSION, provider_reference=token, status=SubscriptionPayment.Status.PENDING
+    ).exists()
+    outcome = _reconcile_moneyfusion_reference(token) if exists else "unknown"
+    event.processed_at = timezone.now()
+    event.save(update_fields=["processed_at"])
+    return outcome
+
+
+def reconcile_moneyfusion(seller: SellerProfile | None = None) -> list[str]:
+    """Relit chez MoneyFusion chaque paiement en attente récent (d'un vendeur, ou de tous)."""
+    since = timezone.now() - timedelta(days=MONEYFUSION_RECONCILE_WINDOW_DAYS)
+    pending = SubscriptionPayment.objects.filter(
+        provider=MONEYFUSION, status=SubscriptionPayment.Status.PENDING, created_at__gte=since
+    )
+    if seller is not None:
+        pending = pending.filter(subscription__seller=seller)
+    references = pending.order_by("created_at").values_list("provider_reference", flat=True)[:50]
+    return [_reconcile_moneyfusion_reference(reference) for reference in references]
+
+
+def _reconcile_moneyfusion_reference(reference: str) -> str:
+    """Relit l'état d'un paiement MoneyFusion précis chez MoneyFusion et agit en conséquence :
+    `paid` et montant identique active ; tout le reste (`pending`, `failure`, `no paid`, ou une
+    réponse à la forme inattendue) ne change rien."""
+    try:
+        state = moneyfusion.payment_status(reference)
+    except moneyfusion.MoneyfusionUnavailableError:
+        return "unreachable"
+    status = state["status"]
+    if status == "paid":
+
+        def matches(payment):  # anti-fraude : montant recontrôlé, jamais celui de l'avis
+            return state["amount"] is not None and state["amount"] == payment.amount_xof
+
+        return _activate(reference, provider=MONEYFUSION, method=state["method"], check=matches)
+    # Aucune clôture automatique : la documentation ne dit pas si `failure` ou `no paid`
+    # (« pas encore payé » ?) sont définitifs. Leçon SasPay (12/12/2026) : clôturer un paiement
+    # que le client peut encore régler prend l'argent sans rien activer. Rester « en attente »
+    # ne coûte que de l'affichage ; à revoir après un vrai essai d'échec puis de nouvel essai.
+    return "pending"  # pending, failure, no paid, ou forme inattendue : ni clôturé ni activé
 
 
 def _activate(reference: str, *, provider: str, method: str, check=None) -> str:

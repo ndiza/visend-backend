@@ -1,0 +1,139 @@
+"""Adaptateur MoneyFusion (DEC-169) : paiement en ligne des abonnements.
+
+Spécification suivie : documentation publique docs.moneyfusion.net/fr/webapi, lue le
+12/12/2026 — NON vérifiée en conditions réelles (aucun appel réel n'a été fait). Rien n'a été
+inventé au-delà de ce texte ; voir PD-66 pour les points encore ouverts (frais, moyens actifs,
+adresse d'API réelle).
+
+Règles de sécurité :
+- l'avis (webhook) MoneyFusion n'est pas signé : il ne sert jamais que de signal (seul le champ
+  `tokenPay` est utilisé, voir `apps.subscriptions.online`) ; l'état de chaque paiement est
+  toujours relu chez MoneyFusion (`GET /paiementNotif/{token}`, source de vérité) avant toute
+  activation ;
+- l'adresse d'API (`MONEYFUSION_API_URL`) est un secret propre au compte marchand (pas de clé
+  séparée) : elle n'est jamais journalisée, ni dans les messages d'erreur ;
+- les montants sont des entiers XOF, jamais des flottants.
+"""
+
+import json
+import logging
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from django.conf import settings
+
+logger = logging.getLogger("visend.moneyfusion")
+
+STATUS_URL_PREFIX = "https://pay.moneyfusion.net/paiementNotif/"
+
+
+class MoneyfusionUnavailableError(Exception):
+    """Paiement en ligne non configuré, mal configuré, ou MoneyFusion injoignable."""
+
+
+def is_configured() -> bool:
+    return bool(settings.MONEYFUSION_API_URL)
+
+
+def _api_url() -> str:
+    api_url = settings.MONEYFUSION_API_URL.rstrip("/")
+    if not api_url.startswith("https://"):  # jamais file:// ni http:// vers le prestataire
+        raise MoneyfusionUnavailableError("Adresse MoneyFusion invalide (HTTPS obligatoire).")
+    return api_url
+
+
+def parse_amount_xof(value) -> int | None:
+    """Convertit un montant renvoyé par MoneyFusion (chaîne ou nombre) en entier XOF, ou None
+    si la valeur est absente, invalide, ou a une partie décimale non nulle (jamais traitée
+    comme un montant entier approché)."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else None
+    if isinstance(value, str):
+        text = value.strip().replace(",", ".")
+        if not text:
+            return None
+        try:
+            if "." in text:
+                as_float = float(text)
+                return int(as_float) if as_float.is_integer() else None
+            return int(text)
+        except ValueError:
+            return None
+    return None
+
+
+def create_checkout(
+    *,
+    amount_xof: int,
+    reference: str,
+    return_url: str,
+    webhook_url: str,
+    customer: dict,
+    description: str,
+) -> dict:
+    """Crée une page de paiement hébergée ; renvoie {"link", "token"}."""
+    if not is_configured():
+        raise MoneyfusionUnavailableError("Paiement en ligne non configuré.")
+    body = {
+        "totalPrice": int(amount_xof),  # entier, jamais un flottant
+        "article": [{description: int(amount_xof)}],
+        "numeroSend": str(customer.get("phone", "")),
+        "nomclient": customer.get("name", ""),
+        "personal_Info": [{"reference": reference}],
+        "return_url": return_url,
+        "webhook_url": webhook_url,
+    }
+    request = urllib.request.Request(  # noqa: S310 (schéma vérifié par _api_url)
+        _api_url(),
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310
+            data = json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read()[:300].decode(errors="replace")
+        logger.warning("MoneyFusion a refusé la demande de paiement : %s %s", exc.code, detail)
+        raise MoneyfusionUnavailableError("MoneyFusion a refusé la demande.") from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        logger.warning("MoneyFusion injoignable : %s", exc)
+        raise MoneyfusionUnavailableError("MoneyFusion est injoignable pour le moment.") from exc
+    if not data.get("statut") or not data.get("token") or not data.get("url"):
+        raise MoneyfusionUnavailableError(
+            "Réponse MoneyFusion inattendue (pas de page de paiement)."
+        )
+    return {"link": str(data["url"]), "token": str(data["token"])}
+
+
+def payment_status(token: str) -> dict:
+    """État relu chez MoneyFusion : {"status", "amount"}. `status` est l'une des valeurs
+    documentées (`pending`, `failure`, `no paid`, `paid`) ou "" si la réponse ne correspond pas
+    à la forme attendue — traité partout comme non payé, jamais comme payé. `amount` est
+    l'entier XOF renvoyé (`Montant`), ou None si absent/invalide (voir `parse_amount_xof`)."""
+    request = urllib.request.Request(  # noqa: S310 (adresse fixe du prestataire, pas un secret)
+        f"{STATUS_URL_PREFIX}{urllib.parse.quote(token)}", method="GET"
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310
+            data = json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read()[:300].decode(errors="replace")
+        logger.warning("MoneyFusion a refusé la relecture : %s %s", exc.code, detail)
+        raise MoneyfusionUnavailableError("MoneyFusion a refusé la relecture.") from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        logger.warning("MoneyFusion injoignable : %s", exc)
+        raise MoneyfusionUnavailableError("MoneyFusion est injoignable pour le moment.") from exc
+    inner = data.get("data") if isinstance(data, dict) else None
+    inner = inner if isinstance(inner, dict) else {}
+    status = inner.get("statut")
+    return {
+        "status": status if isinstance(status, str) else "",
+        "amount": parse_amount_xof(inner.get("Montant")),
+        "method": str(inner.get("moyen") or ""),
+    }

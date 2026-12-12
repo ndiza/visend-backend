@@ -176,12 +176,18 @@ BICTORYS_API_KEY = os.environ.get("BICTORYS_API_KEY", "")
 BICTORYS_WEBHOOK_SECRET = os.environ.get("BICTORYS_WEBHOOK_SECRET", "")
 BICTORYS_BASE_URL = os.environ.get("BICTORYS_BASE_URL", "https://api.test.bictorys.com")
 
-# DEC-133 : prestataire de paiement actif (« bictorys » ou « saspay »). SasPay : bac à sable par
-# défaut ; production : SASPAY_BASE_URL=https://api.saspay.me avec une clé sk_live_.
+# DEC-133/DEC-169 : prestataire de paiement actif (« bictorys », « saspay » ou « moneyfusion »).
+# SasPay : bac à sable par défaut ; production : SASPAY_BASE_URL=https://api.saspay.me avec une
+# clé sk_live_. SasPay et Bictorys restent branchés en réserve, inactifs, après DEC-169.
 PAYMENT_PROVIDER = os.environ.get("PAYMENT_PROVIDER", "bictorys")
 SASPAY_API_KEY = os.environ.get("SASPAY_API_KEY", "")
 SASPAY_WEBHOOK_SECRET = os.environ.get("SASPAY_WEBHOOK_SECRET", "")
 SASPAY_BASE_URL = os.environ.get("SASPAY_BASE_URL", "https://sandbox-api.saspay.me")
+
+# DEC-169 : MoneyFusion. Pas de clé séparée : l'adresse d'API ci-dessous est propre au compte
+# marchand et sert à la fois d'identifiant et de secret (jamais journalisée). Le fondateur la
+# copie lui-même dans le .env du serveur (PD-66) ; vide par défaut (paiement en ligne désactivé).
+MONEYFUSION_API_URL = os.environ.get("MONEYFUSION_API_URL", "")
 
 # DEC-116 : e-mails (confirmation d'adresse, mot de passe oublié). DEC-128 : prestataire branché
 # par SMTP standard (Brevo recommandé, tout prestataire SMTP convient). Sans EMAIL_HOST, les

@@ -194,7 +194,7 @@ def test_with_bictorys_as_the_active_provider_the_command_does_nothing(
 
     call_command("reconcile_saspay_payments")
 
-    assert "pas le prestataire" in capsys.readouterr().out
+    assert "n'est le prestataire de paiement actif" in capsys.readouterr().out
 
 
 @pytest.mark.django_db

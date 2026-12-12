@@ -235,6 +235,28 @@ class SaspayWebhookView(APIView):
         return Response(status=200)
 
 
+class MoneyfusionWebhookView(APIView):
+    """Avis MoneyFusion (DEC-169). Aucune signature documentée : toujours 200, et l'avis n'agit
+    que comme un signal (voir `apps.subscriptions.online.handle_moneyfusion_webhook`)."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+
+    @extend_schema(request=None, responses=None)
+    def post(self, request):
+        import json
+
+        from apps.subscriptions.online import handle_moneyfusion_webhook
+
+        try:
+            payload = json.loads(request.body or b"{}")
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict):
+            handle_moneyfusion_webhook(payload)
+        return Response(status=200)
+
+
 class SellerPaymentSyncView(APIView):
     """Au retour de la page de paiement : relit chez le prestataire les paiements en attente
     du vendeur connecté (au cas où l'avis n'est pas encore arrivé). Jamais d'activation sur la
@@ -246,9 +268,18 @@ class SellerPaymentSyncView(APIView):
 
     @extend_schema(request=None, responses={204: None})
     def post(self, request):
-        from apps.subscriptions.online import SASPAY, active_provider, reconcile_saspay
+        from apps.subscriptions.online import (
+            MONEYFUSION,
+            SASPAY,
+            active_provider,
+            reconcile_moneyfusion,
+            reconcile_saspay,
+        )
 
-        if active_provider() == SASPAY:
+        provider = active_provider()
+        if provider == MONEYFUSION:
+            reconcile_moneyfusion(request.user.seller_profile)
+        elif provider == SASPAY:
             reconcile_saspay(request.user.seller_profile)
         return Response(status=204)
 
