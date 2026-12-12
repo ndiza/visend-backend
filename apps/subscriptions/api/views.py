@@ -182,10 +182,6 @@ class QuoteSerializer(serializers.Serializer):
     starts_at = serializers.DateTimeField(allow_null=True)
     ends_at = serializers.DateTimeField(allow_null=True)
     current_level = serializers.IntegerField(allow_null=True)
-    lost_until = serializers.DateTimeField(
-        allow_null=True,
-        help_text="DEC-165 (1) : fin de la période payée la plus lointaine, perdue si confirmé",
-    )
     allowed = serializers.BooleanField(help_text="DEC-138 : false si descente avant 3 mois")
     available_from = serializers.DateTimeField(
         allow_null=True, help_text="DEC-138 : date à partir de laquelle la descente est possible"
@@ -193,8 +189,9 @@ class QuoteSerializer(serializers.Serializer):
 
 
 class SellerSubscriptionOptionsView(APIView):
-    """DEC-130 : prix de chaque niveau pour le vendeur connecté, maintenant. Une montée de
-    niveau se paie au prorata ; une descente prend effet à l'échéance."""
+    """DEC-168 : prix de chaque niveau pour le vendeur connecté, maintenant. Une montée de
+    niveau se paie au prorata, effet immédiat ; une descente prend effet à l'échéance, au prix
+    plein du niveau inférieur."""
 
     permission_classes = [IsSeller]
 

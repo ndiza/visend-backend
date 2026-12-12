@@ -3777,8 +3777,9 @@ paths:
     get:
       operationId: v1_seller_subscriptions_options_list
       description: |-
-        DEC-130 : prix de chaque niveau pour le vendeur connecté, maintenant. Une montée de
-        niveau se paie au prorata ; une descente prend effet à l'échéance.
+        DEC-168 : prix de chaque niveau pour le vendeur connecté, maintenant. Une montée de
+        niveau se paie au prorata, effet immédiat ; une descente prend effet à l'échéance, au prix
+        plein du niveau inférieur.
       tags:
       - v1
       security:
@@ -6072,12 +6073,6 @@ components:
         current_level:
           type: integer
           nullable: true
-        lost_until:
-          type: string
-          format: date-time
-          nullable: true
-          description: 'DEC-165 (1) : fin de la période payée la plus lointaine, perdue
-            si confirmé'
         allowed:
           type: boolean
           description: 'DEC-138 : false si descente avant 3 mois'
@@ -6094,7 +6089,6 @@ components:
       - ends_at
       - kind
       - level
-      - lost_until
       - monthly_price_xof
       - starts_at
     QuoteKindEnum:
@@ -6758,10 +6752,12 @@ components:
       enum:
       - now
       - after_current
+      - upgrade
       type: string
       description: |-
         * `now` - now
         * `after_current` - after_current
+        * `upgrade` - upgrade
     StockInput:
       type: object
       properties:

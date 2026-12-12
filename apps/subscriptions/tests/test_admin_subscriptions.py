@@ -159,25 +159,64 @@ def test_a_seller_cannot_activate_a_subscription(approved_seller, seller_client)
     assert Subscription.objects.count() == 0
 
 
-# --- DEC-161 : plus de « montée de niveau » au prorata -----------------------------------------
+# --- DEC-168 (reprend DEC-130) : montée immédiate au prorata, descente à « after_current » -----
 
 
-def test_L2_B_10_start_upgrade_is_refused(admin, approved_seller, subscribe):
-    subscribe(approved_seller, 1)
+def test_L2_B_10_start_upgrade_pays_only_the_prorated_difference(admin, approved_seller, subscribe):
+    now = timezone.now()
+    current = subscribe(
+        approved_seller, 1, starts_at=now - timedelta(days=16), ends_at=now + timedelta(days=14)
+    )
 
     response = _activate(admin, approved_seller, level=3, start="upgrade")
 
+    assert response.status_code == 201
+    created = Subscription.objects.get(seller=approved_seller, status="active")
+    assert 0 < created.price_xof < 19_900  # jamais le prix plein du niveau 3
+    assert created.ends_at == current.ends_at  # même échéance
+    current.refresh_from_db()
+    assert current.status == "replaced"  # absorbée, pas perdue
+
+
+def test_L2_B_10b_start_upgrade_is_refused_without_a_live_lower_level(admin, approved_seller):
+    response = _activate(admin, approved_seller, level=3, start="upgrade")
+
     assert response.status_code == 400
+    assert response.json()["error"]["code"] == "no_upgrade"
+    assert Subscription.objects.count() == 0
+
+
+def test_L2_B_11_now_with_a_higher_level_while_one_is_live_is_refused(
+    admin, approved_seller, subscribe
+):
+    subscribe(approved_seller, 1)
+
+    response = _activate(admin, approved_seller, level=3, start="now")
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "upgrade_starts_now"
     assert Subscription.objects.filter(seller=approved_seller, status="active").count() == 1
 
 
-def test_L2_B_11_after_current_with_a_different_level_is_refused(admin, approved_seller, subscribe):
+def test_L2_B_11b_now_with_a_lower_level_while_one_is_live_is_refused(
+    admin, approved_seller, subscribe
+):
+    subscribe(approved_seller, 3)
+
+    response = _activate(admin, approved_seller, level=1, start="now")
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "downgrade_starts_after_current"
+    assert Subscription.objects.filter(seller=approved_seller, status="active").count() == 1
+
+
+def test_L2_B_11c_after_current_with_a_higher_level_is_refused(admin, approved_seller, subscribe):
     subscribe(approved_seller, 1)
 
     response = _activate(admin, approved_seller, level=3, start="after_current")
 
     assert response.status_code == 400
-    assert response.json()["error"]["code"] == "level_change_starts_now"
+    assert response.json()["error"]["code"] == "upgrade_starts_now"
 
 
 def test_L2_B_12_after_current_at_the_same_level_still_works(admin, approved_seller, subscribe):
@@ -193,19 +232,122 @@ def test_L2_B_12_after_current_at_the_same_level_still_works(admin, approved_sel
     assert new.starts_at == current.ends_at
 
 
-def test_L2_B_13_a_level_change_at_now_pays_the_full_price_and_replaces_the_old_level(
+def test_L2_B_13_a_downgrade_pays_the_full_price_of_the_lower_level_after_the_due_date(
     admin, approved_seller, subscribe
 ):
     now = timezone.now()
     current = subscribe(
-        approved_seller, 1, starts_at=now - timedelta(days=16), ends_at=now + timedelta(days=14)
+        approved_seller, 4, starts_at=now - timedelta(days=16), ends_at=now + timedelta(days=14)
     )
 
-    response = _activate(admin, approved_seller, level=4, months=1, start="now")
+    response = _activate(admin, approved_seller, level=1, months=1, start="after_current")
 
     assert response.status_code == 201
     created = Subscription.objects.get(seller=approved_seller, status="active")
-    price_level_4 = 24_900
-    assert created.price_xof == price_level_4
+    assert created.price_xof == 9_900  # prix plein du niveau 1, jamais un prorata
+    assert created.starts_at == current.ends_at
     current.refresh_from_db()
-    assert current.status == "replaced"
+    assert current.status == "expired"  # gardé jusque-là, jamais « replaced » (rien n'est perdu)
+
+
+# --- Relecture du 12/12 (bloquant 4) : changement de niveau pendant la grâce ---------------------
+
+
+def test_B4_12_12_after_current_to_a_higher_level_during_grace_is_refused_not_a_crash(
+    admin, approved_seller, subscribe
+):
+    """Avant le correctif, « à la suite » vers un niveau supérieur pendant le délai de grâce
+    s'ancrait sur l'échéance déjà passée et provoquait une erreur serveur (``ends_at`` avant
+    ``starts_at``). Doit être refusé proprement : un changement de niveau pendant la grâce
+    commence aujourd'hui."""
+    now = timezone.now()
+    subscribe(
+        approved_seller, 2, starts_at=now - timedelta(days=32), ends_at=now - timedelta(days=2)
+    )
+
+    response = _activate(admin, approved_seller, level=3, start="after_current")
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "grace_level_change_starts_now"
+    assert Subscription.objects.filter(seller=approved_seller, status="active").count() == 1
+
+
+def test_B4_12_12_after_current_to_a_lower_level_during_grace_is_also_refused(
+    admin, approved_seller, subscribe
+):
+    now = timezone.now()
+    subscribe(
+        approved_seller, 3, starts_at=now - timedelta(days=32), ends_at=now - timedelta(days=2)
+    )
+
+    response = _activate(admin, approved_seller, level=1, start="after_current")
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "grace_level_change_starts_now"
+
+
+def test_B4_12_12_after_current_at_the_same_level_during_grace_still_works(
+    admin, approved_seller, subscribe
+):
+    """Non-régression (I1) : le renouvellement au même niveau pendant la grâce reste permis."""
+    now = timezone.now()
+    current = subscribe(
+        approved_seller, 2, starts_at=now - timedelta(days=32), ends_at=now - timedelta(days=2)
+    )
+
+    response = _activate(admin, approved_seller, level=2, start="after_current")
+
+    assert response.status_code == 201
+    new = Subscription.objects.filter(seller=approved_seller).order_by("-ends_at").first()
+    assert new.starts_at == current.ends_at
+
+
+def test_B4_12_12_a_level_change_during_grace_works_today(admin, approved_seller, subscribe):
+    """L'admin corrige en choisissant « Aujourd'hui », comme suggéré par le message d'erreur."""
+    now = timezone.now()
+    subscribe(
+        approved_seller, 2, starts_at=now - timedelta(days=32), ends_at=now - timedelta(days=2)
+    )
+
+    response = _activate(admin, approved_seller, level=3, start="now")
+
+    assert response.status_code == 201
+    created = Subscription.objects.get(seller=approved_seller, status="active")
+    assert created.plan_id == 3
+
+
+# --- Relecture du 12/12 (bloquant 5) : "Aujourd'hui" au même niveau, période en cours -----------
+
+
+def test_B5_12_12_now_at_the_same_level_while_one_is_live_is_refused(
+    admin, approved_seller, subscribe
+):
+    """Avant le correctif, « Aujourd'hui » au même niveau pendant que la période en cours est
+    encore valable faisait perdre les jours restants (ou payer deux fois la même période)."""
+    now = timezone.now()
+    current = subscribe(
+        approved_seller, 2, starts_at=now - timedelta(days=10), ends_at=now + timedelta(days=20)
+    )
+
+    response = _activate(admin, approved_seller, level=2, start="now")
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "renewal_starts_after_current"
+    current.refresh_from_db()
+    assert current.status == "active"  # rien n'est touché
+    assert Subscription.objects.filter(seller=approved_seller).count() == 1
+
+
+def test_B5_12_12_after_current_at_the_same_level_still_works_instead(
+    admin, approved_seller, subscribe
+):
+    now = timezone.now()
+    current = subscribe(
+        approved_seller, 2, starts_at=now - timedelta(days=10), ends_at=now + timedelta(days=20)
+    )
+
+    response = _activate(admin, approved_seller, level=2, start="after_current")
+
+    assert response.status_code == 201
+    new = Subscription.objects.filter(seller=approved_seller).order_by("-ends_at").first()
+    assert new.starts_at == current.ends_at

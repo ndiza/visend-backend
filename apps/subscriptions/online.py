@@ -8,10 +8,12 @@ Le prestataire actif est choisi par PAYMENT_PROVIDER (« bictorys » ou « saspa
    - Bictorys : montant et devise de l'avis recontrôlés, puis activation ;
    - SasPay : l'avis n'est qu'un signal ; l'état de chaque paiement en attente est relu chez
      SasPay avec notre clé (source de vérité) avant activation.
-   - DEC-161/DEC-165 (1) : même niveau, renouvellement enchaîné à la fin de la période payée
-     la plus lointaine (DEC-124) ; niveau différent, prix plein et effet immédiat, les
-     périodes payées non terminées de l'ancien niveau sont remplacées (``periods.py``) ;
-     sinon (premier abonnement, abonnement coupé), un mois, tout de suite.
+   - DEC-168 : même niveau, renouvellement enchaîné à la fin de la période payée la plus
+     lointaine (DEC-124) ; niveau supérieur, effet immédiat jusqu'à la même échéance (avance
+     comprise), seule la différence de prix pour le temps restant est due ; niveau inférieur,
+     le niveau actuel est gardé jusqu'à la fin de la période payée la plus lointaine puis le
+     niveau inférieur démarre au prix plein (``periods.py``) ; sinon (premier abonnement,
+     abonnement coupé), un mois, tout de suite.
    - H-16 : un paiement « en attente » créé avant la mise en ligne de ce lot, avec une
      échéance déjà fixée selon l'ancienne règle DEC-130, est activé selon ces termes (branche
      historique transitoire, supprimée dans une version suivante).
@@ -38,7 +40,7 @@ from apps.integrations.models import ProviderEvent
 from apps.subscriptions.models import Subscription, SubscriptionPayment, SubscriptionPlan
 from apps.subscriptions.periods import (
     DOWNGRADE,
-    UPGRADE,
+    RENEW,
     apply_period,
     current_for_planning,
     plan_period,
@@ -242,14 +244,27 @@ def reconcile_saspay(seller: SellerProfile | None = None) -> list[str]:
 
 
 def _quote_is_stale(subscription: Subscription, seller: SellerProfile, now) -> bool:
-    """B1 : vrai si le devis annoncé au départ (``start_checkout``) n'annonçait pas le
-    remplacement que le calcul à jour exigerait — type ``new``/``renew`` devenu
-    ``upgrade``/``downgrade``, ou niveau de départ différent (une autre montée a été
-    confirmée pendant que ce lien de paiement attendait)."""
+    """B1, adapté à DEC-168 (relecture du 12/12, bloquants 2 et 3) : vrai si le devis annoncé
+    au départ (``start_checkout``) ne correspond plus à l'état à la confirmation. Un paiement
+    dont le devis est périmé n'active rien : l'argent est pris, rien n'est activé à sa place,
+    l'admin est prévenu pour régulariser.
+
+    Cas 2 (non-régression) : si la période en cours s'est simplement terminée entre le devis
+    et la confirmation (ex. échéance à 18 h, confirmation à 18 h 05) alors que le devis était
+    déjà au prix plein (``renew``/``downgrade``), ce n'est pas une anomalie — le montant déjà
+    payé reste valable pour activer un mois dès maintenant, comme pour un nouvel abonnement.
+
+    Sinon (cas 3) : le devis est recalculé (``quote``) ; périmé si le type a changé (ex. une
+    montée programmée entre-temps change le calcul) OU si le montant dû aujourd'hui dépasse ce
+    qui a déjà été payé — jamais d'extension gratuite ou sous-payée."""
     current_now = current_for_planning(seller, now)
     origin_level_now = current_now.plan_id if current_now else None
-    quote_announced_replace = subscription.quoted_kind in (UPGRADE, DOWNGRADE)
-    return not quote_announced_replace or subscription.quoted_current_level != origin_level_now
+    if origin_level_now is None and subscription.quoted_kind in (RENEW, DOWNGRADE):
+        return False
+    offer = quote(seller, subscription.plan, now)
+    if offer.kind != subscription.quoted_kind:
+        return True
+    return offer.amount_due_xof > subscription.price_xof
 
 
 def _notify_payment_needs_manual_review(
@@ -356,14 +371,14 @@ def _activate(reference: str, *, provider: str, method: str, check=None) -> str:
                 subscription.status = Subscription.Status.ACTIVE
                 subscription.save(update_fields=["starts_at", "status", "updated_at"])
         else:
-            # DEC-161/DEC-165 (1) : règle unique, celle que l'admin applique aussi.
+            # DEC-168 : règle unique, celle que l'admin applique aussi.
             period = plan_period(seller, plan, now)
-            if period.replaces and _quote_is_stale(subscription, seller, now):
-                # B1 : le devis annoncé au départ (type, niveau de départ) n'annonçait pas ce
-                # remplacement — l'état a changé depuis (ex. une autre montée confirmée
-                # pendant que ce lien de paiement attendait). On ne remplace rien : l'argent
-                # est pris, la demande annulée, l'admin est prévenu (même schéma que
-                # `upgrade_too_late`).
+            if _quote_is_stale(subscription, seller, now):
+                # B1, adapté à DEC-168 : le niveau de départ annoncé au devis n'est plus le
+                # niveau actuel — l'état a changé depuis (ex. une autre montée ou descente
+                # confirmée pendant que ce lien de paiement attendait). On n'active rien à sa
+                # place : l'argent est pris, la demande annulée, l'admin est prévenu (même
+                # schéma que `upgrade_too_late`).
                 payment.status = SubscriptionPayment.Status.SUCCEEDED
                 payment.paid_at = now
                 payment.save(update_fields=["status", "paid_at", "updated_at"])

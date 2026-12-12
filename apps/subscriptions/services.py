@@ -1,10 +1,22 @@
 """Activation ou prolongation manuelle d'un abonnement par l'admin, en attendant Bictorys.
 
-DEC-71 : renouvellement par paiement manuel. L'admin choisit le niveau, la durée, le moyen
-de paiement et la référence. DEC-161/DEC-165 (1) : la date de début n'est plus un choix libre
-quand le niveau change — un changement de niveau commence toujours aujourd'hui, au prix plein
-(``apps.subscriptions.periods``, remplace le prorata de DEC-130). Au même niveau, l'admin
-choisit encore entre « aujourd'hui » et « à la suite de la période en cours ».
+DEC-71 : renouvellement par paiement manuel. L'admin choisit le niveau, la durée, le moyen de
+paiement et la référence. DEC-168 (reprend DEC-130 ; remplace DEC-161 et le point (1) de
+DEC-165) : le même calcul de période et de prix que le paiement en ligne s'applique
+(``apps.subscriptions.periods``), via trois intentions :
+
+- ``now`` : démarre aujourd'hui, prix plein × mois. Sert à un premier abonnement, ou une
+  reprise après coupure (ou pendant la grâce) — jamais à une montée, une descente, ni un
+  renouvellement alors qu'une période est déjà en cours à ce niveau (l'admin doit choisir
+  ``upgrade`` ou ``after_current``, selon le cas, pour ne perdre aucun jour).
+- ``after_current`` : enchaîné à la fin de la période payée la plus lointaine, prix plein ×
+  mois. Sert à un renouvellement au même niveau (y compris pendant la grâce), ou à une
+  descente (DEC-168 : le niveau actuel est gardé jusque-là, rien n'est remplacé) — jamais à un
+  changement de niveau pendant la grâce (échéance déjà passée : ça commence aujourd'hui).
+- ``upgrade`` : montée immédiate jusqu'à la même échéance (avance comprise), au prorata de la
+  différence de prix (``periods.upgrade_amount``) ; une ou plusieurs périodes déjà payées
+  d'avance au même ancien niveau sont absorbées, jamais perdues.
+
 Tout est journalisé (DEC-97).
 """
 
@@ -15,8 +27,17 @@ from django.utils import timezone
 
 from apps.accounts.models import SellerProfile
 from apps.audit.services import record
+from apps.core.working_time import add_months
 from apps.subscriptions.models import Subscription, SubscriptionPayment, SubscriptionPlan
-from apps.subscriptions.periods import apply_period, plan_period
+from apps.subscriptions.periods import (
+    NEW,
+    UPGRADE,
+    PeriodPlan,
+    apply_period,
+    current_for_planning,
+    plan_period,
+    quote,
+)
 from apps.subscriptions.selectors import GRACE_PERIOD, last_paid_subscription
 
 METHODS = ("wave", "orange_money", "cash")
@@ -67,7 +88,7 @@ def activate_subscription(
     if plan is None:
         raise SubscriptionError("unknown_level", "Niveau inconnu.")
 
-    if start not in ("now", "after_current"):
+    if start not in ("now", "after_current", "upgrade"):
         raise SubscriptionError("invalid_start", "Début inconnu.")
 
     now = timezone.now()
@@ -80,28 +101,93 @@ def activate_subscription(
                 "ou expiré avant d'activer un abonnement.",
             )
         current = last_paid_subscription(seller, now)
+        # DEC-168 : « en cours » pour décider si ce niveau est une montée ou une descente —
+        # pas pendant la grâce (comme le devis et le paiement en ligne).
+        live_current = current if current is not None and current.ends_at > now else None
+
         if start == "after_current":
             if current is None or current.ends_at + GRACE_PERIOD < now:
                 raise SubscriptionError(
                     "no_current_period",
                     "Aucun abonnement en cours à prolonger : commencez aujourd'hui.",
                 )
-            # DEC-161/DEC-165 (1) : un changement de niveau commence toujours aujourd'hui.
-            if current.plan_id != level:
+            if live_current is not None and live_current.plan_id < level:
                 raise SubscriptionError(
-                    "level_change_starts_now", "Un changement de niveau commence aujourd'hui."
+                    "upgrade_starts_now",
+                    "Une montée de niveau commence tout de suite : choisissez « Montée "
+                    "immédiate ».",
                 )
-        period = plan_period(
-            seller,
-            plan,
-            now,
-            months=months,
-            chain_same_level=(start == "after_current"),
-            # B1 (relecture 2/3) : la grâce ne compte comme période en cours que pour
-            # « à la suite » (DEC-145) ; « aujourd'hui » garde le comportement d'origine.
-            grace_counts_as_current=(start == "after_current"),
-        )
-        amount = plan.price_xof * months
+            # Relecture du 12/12 (bloquant 4) : pendant le délai de grâce, « à la suite »
+            # ne vaut que pour un renouvellement au même niveau (I1, inchangé) — un
+            # changement de niveau pendant la grâce s'ancrerait sur l'échéance déjà passée
+            # (``latest_paid_period``) et casserait (``ends_at`` avant ``starts_at``). Un
+            # changement de niveau pendant la grâce commence donc toujours aujourd'hui,
+            # comme pour un vendeur déjà coupé.
+            grace_current = current_for_planning(seller, now, grace_counts_as_current=True)
+            if (
+                live_current is None
+                and grace_current is not None
+                and grace_current.plan_id != level
+            ):
+                raise SubscriptionError(
+                    "grace_level_change_starts_now",
+                    "Pendant le délai de grâce, un changement de niveau commence "
+                    "aujourd’hui : choisissez « Aujourd’hui ».",
+                )
+            period = plan_period(
+                seller,
+                plan,
+                now,
+                months=months,
+                chain_same_level=True,
+                # B1 (relecture 2/3) : la grâce ne compte comme période en cours que pour
+                # « à la suite » (DEC-145) ; « aujourd'hui » garde le comportement d'origine.
+                grace_counts_as_current=True,
+            )
+            amount = plan.price_xof * months
+        elif start == "upgrade":
+            if live_current is None or live_current.plan_id >= level:
+                raise SubscriptionError(
+                    "no_upgrade",
+                    "Pas de montée de niveau possible : il faut un abonnement en cours à un "
+                    "niveau inférieur.",
+                )
+            offer = quote(seller, plan, now)
+            if offer.kind != UPGRADE:
+                raise SubscriptionError(
+                    "no_upgrade",
+                    "Pas de montée de niveau possible : il faut un abonnement en cours à un "
+                    "niveau inférieur.",
+                )
+            period = plan_period(seller, plan, now)
+            amount = offer.amount_due_xof
+            months = 0  # pas de mois entier : jusqu'à la même échéance (avance comprise)
+        else:  # "now"
+            if live_current is not None and live_current.plan_id < level:
+                raise SubscriptionError(
+                    "upgrade_starts_now",
+                    "Une montée de niveau commence tout de suite : choisissez « Montée "
+                    "immédiate ».",
+                )
+            if live_current is not None and live_current.plan_id > level:
+                raise SubscriptionError(
+                    "downgrade_starts_after_current",
+                    "Une descente de niveau commence à la fin de la période déjà payée : "
+                    "choisissez « à la suite ».",
+                )
+            # Relecture du 12/12 (bloquant 5) : un renouvellement au même niveau alors qu'une
+            # période est déjà en cours doit s'enchaîner (« à la suite »), jamais repartir de
+            # zéro aujourd'hui — sinon les jours restants de la période en cours sont perdus
+            # (ou le vendeur paie deux fois la même période).
+            if live_current is not None and live_current.plan_id == level:
+                raise SubscriptionError(
+                    "renewal_starts_after_current",
+                    "Une période est déjà en cours à ce niveau : choisissez « à la suite » "
+                    "pour ne pas perdre de jours.",
+                )
+            period = PeriodPlan(NEW, now, add_months(now, months), [])
+            amount = plan.price_xof * months
+
         subscription = apply_period(seller, plan, period, price_xof=amount, now=now)
         try:
             with transaction.atomic():

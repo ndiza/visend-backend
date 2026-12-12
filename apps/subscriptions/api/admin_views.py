@@ -54,7 +54,7 @@ class SubscriptionRowSerializer(serializers.ModelSerializer):
 class ActivateSerializer(serializers.Serializer):
     level = serializers.IntegerField()
     months = serializers.IntegerField(min_value=1, max_value=12)
-    start = serializers.ChoiceField(["now", "after_current"])
+    start = serializers.ChoiceField(["now", "after_current", "upgrade"])
     method = serializers.ChoiceField(list(METHODS))
     reference = serializers.CharField(max_length=128)
 
@@ -87,7 +87,7 @@ class AdminSellerSubscriptionsView(APIView):
                 "grace_until": access.grace_until,
             },
             "history": SubscriptionRowSerializer(history, many=True).data,
-            # DEC-161 : prix de chaque niveau pour ce vendeur, toujours le prix plein.
+            # DEC-168 : prix de chaque niveau pour ce vendeur, montée au prorata comprise.
             "options": QuoteSerializer(quotes_for(seller, timezone.now()), many=True).data,
         }
 

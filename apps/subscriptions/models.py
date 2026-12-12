@@ -46,8 +46,9 @@ class Subscription(TimeStampedModel):
         ACTIVE = "active", "Active"
         EXPIRED = "expired", "Expirée"
         CANCELLED = "cancelled", "Annulée"
-        # DEC-161, DEC-165 (1) : période payée mais remplacée par un changement de niveau
-        # (jours restants perdus, y compris un mois déjà payé d'avance). Jamais réécrite.
+        # DEC-168 (reprend DEC-130) : période payée mais absorbée par une montée de niveau
+        # (effet immédiat jusqu'à la même échéance, avance comprise ; rien n'est perdu, la
+        # durée et l'argent déjà payés sont repris dans la nouvelle période). Jamais réécrite.
         REPLACED = "replaced", "Remplacée"
 
     seller = models.ForeignKey(

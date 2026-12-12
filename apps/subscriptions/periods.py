@@ -1,6 +1,7 @@
-"""Changement de niveau d'abonnement (DEC-161, DEC-165 (1)).
+"""Changement de niveau d'abonnement (DEC-168, reprend DEC-130 ; remplace DEC-161 et le point
+(1) de DEC-165).
 
-Remplace `apps.subscriptions.proration`.
+Remplace `apps.subscriptions.proration` (DEC-130, historique) via les mêmes formules.
 
 Règle unique, utilisée à la fois par le paiement en ligne et par l'admin :
 
@@ -8,16 +9,28 @@ Règle unique, utilisée à la fois par le paiement en ligne et par l'admin :
   DEC-145) : un mois au prix plein, dès maintenant (``new``).
 - Période en cours, même niveau : renouvellement enchaîné à la fin de la période payée la
   plus lointaine (DEC-124, inchangé) (``renew``).
-- Période en cours, niveau différent : prix plein du nouveau niveau, effet immédiat ;
-  **toutes** les périodes payées non terminées de l'ancien niveau (en cours et payées
-  d'avance) sont remplacées, sans remboursement (``upgrade``/``downgrade``, DEC-165-1,
-  QB-1 tranchée par l'option (a)).
+- Période en cours, niveau supérieur : effet immédiat, jusqu'à la même échéance (celle de la
+  période payée la plus lointaine, avance comprise) ; seule la **différence** de prix mensuel
+  pour le temps restant est due (prorata, arrondie au franc supérieur). Si une ou plusieurs
+  périodes étaient déjà payées d'avance — au même niveau, ou à un niveau différent (ex. une
+  descente déjà programmée) —, elles sont absorbées dans une seule période au nouveau niveau,
+  jusqu'à la même échéance finale : **aucune période n'est perdue** (``upgrade``, détail
+  PROPOSITION de DEC-168). Le montant est calculé **période par période** (chacune a son
+  propre temps restant et son propre ancien prix), sommé puis arrondi au franc supérieur une
+  seule fois sur le total (jamais période par période, pour ne pas sur-facturer par arrondis
+  cumulés) — relecture du 12/12 (bloquant 1) : une seule différence sur toute la durée
+  sous-facturait une montée qui absorbe une descente déjà programmée (prix plus bas).
+- Période en cours, niveau inférieur : le niveau actuel est gardé jusqu'à la fin de la période
+  payée la plus lointaine ; le nouveau niveau, moins cher, commence alors pour un mois au prix
+  plein. Rien n'est remplacé, rien n'est perdu (``downgrade``).
 
 Montants en francs CFA entiers (jamais de flottant).
 """
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
+from fractions import Fraction
 
 from apps.accounts.models import SellerProfile
 from apps.audit.services import record
@@ -38,7 +51,10 @@ class PeriodPlan:
     kind: str  # new | renew | upgrade | downgrade
     starts_at: datetime
     ends_at: datetime
-    replaces: list = field(default_factory=list)  # list[Subscription], périodes perdues
+    # Périodes de l'ancien niveau absorbées dans cette nouvelle période (statut `replaced`) ;
+    # seule une montée en a (DEC-168) : rien n'est perdu, elles couvrent la même durée au
+    # nouveau niveau.
+    replaces: list = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -50,7 +66,6 @@ class Quote:
     starts_at: datetime | None  # None : dès que le paiement est confirmé
     ends_at: datetime | None
     current_level: int | None = None
-    lost_until: datetime | None = None  # fin de la période payée la plus lointaine, perdue
     # DEC-146 : plus de durée minimale (DEC-138 supprimée) ; toujours possible.
     allowed: bool = True
     available_from: datetime | None = None
@@ -76,6 +91,59 @@ def current_for_planning(
     return current if current.ends_at > now else None
 
 
+def _absorbed_periods(seller: SellerProfile, now: datetime) -> list[Subscription]:
+    """Périodes payées non terminées (en cours, ou déjà payées d'avance à n'importe quel
+    niveau), triées par échéance : ce qu'une montée absorbe (DEC-168). ``select_related`` le
+    plan de chacune : leur prix sert au calcul période par période."""
+    return list(
+        seller.subscriptions.filter(status__in=_PAID_STATUSES, ends_at__gt=now)
+        .select_related("plan")
+        .order_by("starts_at")
+    )
+
+
+def _raw_amount(diff_xof: int, start: datetime, end: datetime) -> Fraction:
+    """Différence mensuelle × temps entre ``start`` et ``end`` (mois entiers + fraction du
+    mois entamé, au prorata des secondes, ancré sur ``start``), **non arrondie** (valeur
+    exacte, pour pouvoir sommer plusieurs segments avant d'arrondir une seule fois)."""
+    full_months = 0
+    while add_months(start, full_months + 1) <= end:
+        full_months += 1
+    month_start = add_months(start, full_months)
+    month_seconds = int((add_months(start, full_months + 1) - month_start).total_seconds())
+    left_seconds = int((end - month_start).total_seconds())
+    return Fraction(diff_xof) * full_months + Fraction(diff_xof * left_seconds, month_seconds)
+
+
+def upgrade_amount(diff_xof: int, now: datetime, ends_at: datetime) -> int:
+    """Différence mensuelle × temps restant jusqu'à l'échéance, arrondie au franc supérieur
+    (DEC-168, reprend DEC-130). Un seul segment, à un seul prix : utilisé pour une montée qui
+    n'absorbe qu'une seule période (ou plusieurs, au même prix). Pour une montée qui absorbe
+    des périodes à des prix différents (ex. une descente déjà programmée), voir
+    ``upgrade_amount_for_periods``."""
+    return math.ceil(_raw_amount(diff_xof, now, ends_at))
+
+
+def upgrade_amount_for_periods(
+    new_price_xof: int, periods: list[Subscription], now: datetime
+) -> int:
+    """DEC-168 (relecture du 12/12, bloquant 1) : une montée peut absorber plusieurs périodes
+    payées non terminées, chacune à son propre prix (ex. la période en cours, et une descente
+    déjà programmée après). La différence due est calculée **période par période**, sur son
+    propre temps restant (``max(now, période.starts_at)`` → ``période.ends_at``), avec la
+    même méthode que ``upgrade_amount`` ; les montants exacts (non arrondis) de chaque période
+    sont sommés, puis le total est arrondi au franc supérieur **une seule fois** (jamais
+    période par période, pour ne pas sur-facturer par arrondis cumulés)."""
+    total = Fraction(0)
+    for period in periods:
+        start = max(now, period.starts_at)
+        if start >= period.ends_at:
+            continue
+        diff = new_price_xof - period.plan.price_xof
+        total += _raw_amount(diff, start, period.ends_at)
+    return math.ceil(total)
+
+
 def plan_period(
     seller: SellerProfile,
     plan: SubscriptionPlan,
@@ -96,11 +164,18 @@ def plan_period(
             anchor = latest_paid_period(seller) or current
             starts_at = anchor.ends_at
         return PeriodPlan(RENEW, starts_at, add_months(starts_at, months), [])
-    kind = UPGRADE if plan.level > current.plan_id else DOWNGRADE
-    # DEC-165-1 : toutes les périodes payées non terminées de l'ancien niveau sont perdues, y
-    # compris un mois déjà payé d'avance au même ancien niveau.
-    replaces = list(seller.subscriptions.filter(status__in=_PAID_STATUSES, ends_at__gt=now))
-    return PeriodPlan(kind, now, add_months(now, months), replaces)
+    if plan.level > current.plan_id:
+        # DEC-168 : montée immédiate jusqu'à la même échéance, avance comprise — toutes les
+        # périodes payées non terminées sont absorbées (aucune perdue), même à des niveaux
+        # différents (ex. une descente déjà programmée).
+        anchor = latest_paid_period(seller) or current
+        replaces = _absorbed_periods(seller, now)
+        return PeriodPlan(UPGRADE, now, anchor.ends_at, replaces)
+    # DEC-168 : descente à la fin de la période déjà payée la plus lointaine ; le niveau actuel
+    # est gardé jusque-là, rien n'est remplacé ni perdu.
+    anchor = latest_paid_period(seller) or current
+    starts_at = anchor.ends_at
+    return PeriodPlan(DOWNGRADE, starts_at, add_months(starts_at, months), [])
 
 
 def apply_period(
@@ -171,7 +246,7 @@ def apply_period(
 
 
 def quote(seller: SellerProfile, plan: SubscriptionPlan, now: datetime) -> Quote:
-    """Ce que coûterait ce niveau pour ce vendeur, maintenant. Toujours le prix plein."""
+    """Ce que coûterait ce niveau pour ce vendeur, maintenant (DEC-168)."""
     current = current_for_planning(seller, now)
     if current is None:
         return Quote(plan.level, NEW, plan.price_xof, plan.price_xof, None, None)
@@ -188,18 +263,29 @@ def quote(seller: SellerProfile, plan: SubscriptionPlan, now: datetime) -> Quote
             add_months(starts_at, 1),
             current_level=current_level,
         )
-    kind = UPGRADE if plan.level > current_level else DOWNGRADE
-    replaces = list(seller.subscriptions.filter(status__in=_PAID_STATUSES, ends_at__gt=now))
-    lost_until = max((s.ends_at for s in replaces), default=None)
+    anchor = latest_paid_period(seller) or current
+    if plan.level > current_level:
+        # DEC-168 (relecture du 12/12, bloquant 1) : période par période, pas une seule
+        # différence sur toute la durée (sous-facturerait une descente déjà programmée).
+        amount = upgrade_amount_for_periods(plan.price_xof, _absorbed_periods(seller, now), now)
+        return Quote(
+            plan.level,
+            UPGRADE,
+            plan.price_xof,
+            amount,
+            now,
+            anchor.ends_at,
+            current_level=current_level,
+        )
+    starts_at = anchor.ends_at
     return Quote(
         plan.level,
-        kind,
+        DOWNGRADE,
         plan.price_xof,
         plan.price_xof,
-        now,
-        add_months(now, 1),
+        starts_at,
+        add_months(starts_at, 1),
         current_level=current_level,
-        lost_until=lost_until,
     )
 
 

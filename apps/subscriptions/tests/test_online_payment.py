@@ -11,6 +11,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.audit.models import AuditEvent
+from apps.core.working_time import add_months
 from apps.integrations import bictorys
 from apps.subscriptions.models import Subscription, SubscriptionPayment
 from apps.subscriptions.selectors import catalog_access_for
@@ -147,30 +148,38 @@ def test_B1_an_online_renewal_during_grace_starts_on_payment_day_not_the_lapsed_
 
 
 @pytest.mark.django_db
-def test_L2_B_07_online_upgrade_confirmed_by_webhook_pays_full_price(
+def test_L2_B_07_online_upgrade_confirmed_by_webhook_pays_only_the_prorated_difference(
     approved_seller, subscribe, seller_client, online
 ):
-    """DEC-161 : une montée en ligne paie le prix plein, démarre à l'instant de l'avis, dure
-    un mois, et remplace l'ancien niveau (pas une période ancrée sur l'ancienne échéance)."""
+    """DEC-168 (reprend DEC-130) : une montée en ligne paie seulement la différence de prix au
+    prorata du temps restant, démarre tout de suite, dure jusqu'à la même échéance (celle de
+    l'ancien niveau, jamais remplacée par une nouvelle échéance pleine) et absorbe l'ancien
+    niveau sans perte."""
     from apps.subscriptions.models import SubscriptionPlan
+    from apps.subscriptions.periods import quote
+    from apps.subscriptions.selectors import catalog_access_for
 
     current = subscribe(approved_seller, 1)
+    offer = quote(approved_seller, SubscriptionPlan.objects.get(level=3), timezone.now())
 
     _start(seller_client, approved_seller, level=3)
     payment = SubscriptionPayment.objects.get(provider="bictorys")
-    assert payment.amount_xof == SubscriptionPlan.objects.get(level=3).price_xof
+    assert payment.amount_xof == offer.amount_due_xof  # jamais le prix plein du niveau 3
+    assert payment.amount_xof > 0
 
     _notify(_paid(payment.provider_reference, amount=payment.amount_xof, event="evt-upgrade"))
 
     upgraded = payment.subscription
     upgraded.refresh_from_db()
     assert upgraded.status == "active"
+    assert upgraded.ends_at == current.ends_at  # même échéance, pas un mois plein depuis l'avis
     current.refresh_from_db()
-    assert current.status == "replaced"
+    assert current.status == "replaced"  # absorbée, pas perdue : même durée au nouveau niveau
+    assert catalog_access_for(approved_seller).level == 3
 
 
 @pytest.mark.django_db
-def test_L2_B_08_the_amount_sent_to_the_provider_is_always_the_full_price_never_a_prorata(
+def test_L2_B_08_the_amount_sent_to_the_provider_is_the_prorated_difference_never_the_full_price(
     approved_seller, subscribe, seller_client, online
 ):
     from apps.subscriptions.models import SubscriptionPlan
@@ -185,7 +194,8 @@ def test_L2_B_08_the_amount_sent_to_the_provider_is_always_the_full_price_never_
     _start(seller_client, approved_seller, level=3)
 
     payment = SubscriptionPayment.objects.get(provider="bictorys")
-    assert payment.amount_xof == SubscriptionPlan.objects.get(level=3).price_xof
+    assert payment.amount_xof < SubscriptionPlan.objects.get(level=3).price_xof
+    assert payment.amount_xof > 0
 
 
 @pytest.mark.django_db
@@ -261,7 +271,7 @@ def test_B1_a_stale_renewal_quote_does_not_erase_a_meanwhile_confirmed_upgrade(
             admin=admin_user,
             level=3,
             months=1,
-            start="now",
+            start="upgrade",
             method="wave",
             reference="WV-MEANTIME",
         )
@@ -369,3 +379,89 @@ def test_without_keys_online_payment_is_unavailable(approved_seller, seller_clie
     assert response.json()["error"]["code"] == "online_payment_unavailable"
     access = seller_client(approved_seller).get("/api/v1/seller/access").json()
     assert access["online_payment"] is False
+
+
+# --- Relecture du 12/12 (bloquant 2) : non-régression, échéance passée entre devis et confirmation
+
+
+@pytest.mark.django_db
+def test_B2_12_12_a_renewal_confirmed_right_after_the_due_date_still_activates_a_month(
+    approved_seller, subscribe, seller_client, online
+):
+    """Un renouvellement lancé juste avant l'échéance (devis « renew », prix plein) ne doit
+    pas être annulé comme « devis périmé » simplement parce que l'échéance est dépassée entre
+    le devis et la confirmation (ex. devis à 17 h 55, échéance à 18 h 00, confirmation à
+    18 h 05) : le montant déjà payé (prix plein) reste valable pour activer un mois dès
+    maintenant, comme un nouvel abonnement."""
+    current = subscribe(approved_seller, 2)
+    _start(seller_client, approved_seller, level=2)
+    payment = SubscriptionPayment.objects.get(provider="bictorys")
+    pending = payment.subscription
+    assert pending.quoted_kind == "renew"
+    # Simule l'échéance dépassée entre le devis (ci-dessus) et la confirmation (ci-dessous).
+    Subscription.objects.filter(pk=current.pk).update(ends_at=timezone.now() - timedelta(minutes=5))
+
+    assert _notify(_paid(payment.provider_reference, amount=payment.amount_xof)).status_code == 200
+
+    payment.refresh_from_db()
+    pending.refresh_from_db()
+    assert payment.status == "succeeded"
+    assert pending.status == "active"  # activé, pas annulé
+    assert pending.starts_at is not None
+    assert pending.ends_at == add_months(pending.starts_at, 1)
+    assert not AuditEvent.objects.filter(action="subscription.quote_stale_cancelled").exists()
+
+
+# --- Relecture du 12/12 (bloquant 3) : filet élargi, pas d'extension gratuite -------------------
+
+
+@pytest.mark.django_db
+def test_B3_12_12_an_upgrade_quote_followed_by_a_scheduled_downgrade_is_not_underpaid(
+    approved_seller, subscribe, seller_client, online, admin_user
+):
+    """Le vendeur demande une montée vers le Niveau 4 (devis calculé sur la seule période
+    Niveau 3 en cours). Avant qu'il paie, l'admin programme une descente vers le Niveau 2 à la
+    suite (après l'échéance du Niveau 3) : la montée doit désormais aussi couvrir cette
+    période programmée, à un prix différent — le devis initial, moins cher, est désormais
+    périmé (bloquant 3 : type inchangé mais montant dû supérieur à ce qui a été payé). Rien
+    n'est activé gratuitement en plus de ce qui a été payé ; l'admin est prévenu."""
+    from django.core import mail
+
+    from apps.subscriptions.models import SubscriptionPlan
+    from apps.subscriptions.services import activate_subscription
+
+    approved_seller.user.email = "awa@example.com"
+    approved_seller.user.save()
+    admin_user.email = "admin@example.com"
+    admin_user.save()
+    subscribe(approved_seller, 3)
+
+    assert _start(seller_client, approved_seller, level=4).status_code == 201
+    payment = SubscriptionPayment.objects.get(provider="bictorys")
+    pending = payment.subscription
+    assert pending.quoted_kind == "upgrade"
+    quoted_amount = payment.amount_xof
+    assert 0 < quoted_amount < SubscriptionPlan.objects.get(level=4).price_xof
+
+    # Pendant que le lien de paiement attend, l'admin programme une descente au Niveau 2.
+    from unittest import mock
+
+    with mock.patch("apps.subscriptions.services.has_pending_payment", return_value=False):
+        activate_subscription(
+            approved_seller,
+            admin=admin_user,
+            level=2,
+            months=1,
+            start="after_current",
+            method="wave",
+            reference="WV-DOWN-MEANTIME",
+        )
+
+    _notify(_paid(payment.provider_reference, amount=quoted_amount, event="evt-underpaid"))
+
+    payment.refresh_from_db()
+    pending.refresh_from_db()
+    assert payment.status == "succeeded"  # l'argent est pris
+    assert pending.status == "cancelled"  # rien activé à sa place : le devis sous-payait
+    assert AuditEvent.objects.filter(action="subscription.quote_stale_cancelled").exists()
+    assert len(mail.outbox) == 2

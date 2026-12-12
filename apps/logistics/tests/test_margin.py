@@ -105,15 +105,25 @@ def test_the_purchase_price_is_frozen_when_the_order_is_placed(admin_client, shi
 
 
 def test_subscriptions_are_a_separate_amount(admin_client, seller):
+    # DEC-168 : le vendeur de ce dossier est déjà abonné au niveau 1 (`make_ordering_seller`),
+    # une période en cours — un renouvellement au même niveau doit donc s'enchaîner (« à la
+    # suite », relecture du 12/12 bloquant 5 : « Aujourd'hui » ferait perdre les jours
+    # restants) ; le prix reste plein, sans prorata.
     admin_client.post(
         f"/api/v1/admin/sellers/{seller.public_id}/subscriptions",
-        {"level": 2, "months": 2, "start": "now", "method": "wave", "reference": "ABO-M1"},
+        {
+            "level": 1,
+            "months": 2,
+            "start": "after_current",
+            "method": "wave",
+            "reference": "ABO-M1",
+        },
         format="json",
     )
 
     month = _month(admin_client)
 
-    assert month["subscriptions_xof"] == 2 * 14_900
+    assert month["subscriptions_xof"] == 2 * 9_900
     assert month["sales_xof"] == 0
 
 

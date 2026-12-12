@@ -179,17 +179,19 @@ def test_dec133_back_from_checkout_the_seller_sync_reads_only_their_payments(
 
 
 @pytest.mark.django_db
-def test_dec161_an_upgrade_through_saspay_charges_the_full_price(
+def test_dec168_an_upgrade_through_saspay_charges_only_the_prorated_difference(
     approved_seller, seller_client, gateway, subscribe
 ):
-    """DEC-161 remplace DEC-130 : plus de prorata, le montant envoyé à SasPay est toujours le
-    prix plein du niveau choisi, jamais une différence calculée sur le temps restant."""
+    """DEC-168 (reprend DEC-130) : le montant envoyé à SasPay pour une montée de niveau est
+    seulement la différence de prix mensuel au prorata du temps restant, jamais le prix plein
+    du niveau choisi."""
     subscribe(approved_seller, 2)
     plan3_price_xof = 19_900
 
     seller_client(approved_seller).post(CHECKOUT, {"level": 3}, format="json")
 
-    assert gateway["created"][0]["amount_xof"] == plan3_price_xof
+    amount = gateway["created"][0]["amount_xof"]
+    assert 0 < amount < plan3_price_xof
 
 
 @pytest.mark.django_db

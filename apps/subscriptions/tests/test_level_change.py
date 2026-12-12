@@ -1,10 +1,12 @@
-"""DEC-161, DEC-165 (1) : changement de niveau en cours de période.
+"""DEC-168 (reprend DEC-130 ; remplace DEC-161 et le point (1) de DEC-165) : changement de
+niveau en cours de période, comme les abonnements Claude d'Anthropic.
 
-Remplace l'ancienne règle DEC-130 (prorata). Toute montée ou descente paie désormais le
-prix plein du niveau choisi, pour un mois à partir de la confirmation du paiement (en ligne)
-ou de l'activation (admin). Les jours restants de l'ancien niveau, et tout mois déjà payé
-d'avance au même niveau, sont perdus (statut `replaced`, DEC-165-1). Plus aucun prorata,
-plus d'option admin « Montée de niveau » (voir `test_admin_subscriptions.py`).
+- Monter prend effet tout de suite, jusqu'à la même échéance ; le vendeur paie seulement la
+  différence de prix mensuel pour le temps restant (prorata, arrondi au franc supérieur). Si un
+  mois est déjà payé d'avance, la montée l'absorbe aussi (différence due jusqu'à la fin de cette
+  avance, sans qu'elle soit perdue).
+- Descendre prend effet à la fin de la période déjà payée (le niveau actuel est gardé jusque-là,
+  jamais de jours perdus).
 """
 
 from datetime import timedelta
@@ -31,11 +33,11 @@ def _past_commitment(seller, subscribe):
     )
 
 
-# --- Devis : plus de montant au prorata --------------------------------------------------------
+# --- Devis : prorata pour une montée, prix plein sinon ----------------------------------------
 
 
 @pytest.mark.django_db
-def test_quotes_for_a_seller_at_level_2_are_always_the_full_monthly_price(
+def test_quotes_for_a_seller_at_level_2_show_a_prorated_upgrade_and_a_full_price_downgrade(
     approved_seller, subscribe
 ):
     _past_commitment(approved_seller, subscribe)
@@ -47,9 +49,15 @@ def test_quotes_for_a_seller_at_level_2_are_always_the_full_monthly_price(
 
     lower, same, higher = (quote(approved_seller, plans[lvl], now) for lvl in (1, 2, 3))
 
-    assert (lower.kind, lower.amount_due_xof, lower.starts_at) == ("downgrade", 9_900, now)
+    assert (lower.kind, lower.amount_due_xof, lower.starts_at) == (
+        "downgrade",
+        9_900,
+        current.ends_at,
+    )
     assert (same.kind, same.amount_due_xof, same.starts_at) == ("renew", 14_900, current.ends_at)
-    assert (higher.kind, higher.amount_due_xof, higher.starts_at) == ("upgrade", 19_900, now)
+    assert higher.kind == "upgrade"
+    assert 0 < higher.amount_due_xof < 19_900  # jamais le prix plein
+    assert higher.starts_at == now and higher.ends_at == current.ends_at  # même échéance
 
 
 @pytest.mark.django_db
@@ -69,7 +77,7 @@ def test_without_a_live_subscription_every_level_is_a_full_month(approved_seller
 
 
 @pytest.mark.django_db
-def test_the_options_endpoint_never_shows_a_partial_amount(
+def test_the_options_endpoint_shows_the_prorated_upgrade_amount(
     approved_seller, subscribe, seller_client
 ):
     _past_commitment(approved_seller, subscribe)
@@ -80,14 +88,17 @@ def test_the_options_endpoint_never_shows_a_partial_amount(
     prices = {p.level: p.price_xof for p in SubscriptionPlan.objects.all()}
     assert [r["kind"] for r in rows] == ["downgrade", "renew", "upgrade", "upgrade"]
     for row in rows:
-        assert row["amount_due_xof"] == prices[row["level"]]
+        if row["kind"] == "upgrade":
+            assert 0 < row["amount_due_xof"] < prices[row["level"]]
+        else:
+            assert row["amount_due_xof"] == prices[row["level"]]
 
 
-# --- Paiement en ligne : prix plein, effet immédiat --------------------------------------------
+# --- Paiement en ligne : montée immédiate au prorata, descente différée -----------------------
 
 
 @pytest.mark.django_db
-def test_an_online_upgrade_pays_the_full_price_and_switches_now(
+def test_an_online_upgrade_pays_only_the_difference_and_switches_now(
     approved_seller,
     subscribe,
     seller_client,
@@ -97,22 +108,23 @@ def test_an_online_upgrade_pays_the_full_price_and_switches_now(
 
     assert _start(seller_client, approved_seller, level=3).status_code == 201
     payment = SubscriptionPayment.objects.get(provider="bictorys")
-    assert payment.amount_xof == SubscriptionPlan.objects.get(level=3).price_xof
-    assert online["amount_xof"] == payment.amount_xof  # jamais un prorata
+    assert 0 < payment.amount_xof < SubscriptionPlan.objects.get(level=3).price_xof
+    assert online["amount_xof"] == payment.amount_xof  # jamais le prix plein envoyé au prestataire
 
     _notify(_paid(payment.provider_reference, amount=payment.amount_xof))
 
     upgraded = payment.subscription
     upgraded.refresh_from_db()
     assert upgraded.status == "active"
+    assert upgraded.ends_at == current.ends_at  # même échéance, rien perdu
     current.refresh_from_db()
-    assert current.status == "replaced"  # les jours restants sont perdus
+    assert current.status == "replaced"  # absorbée dans la nouvelle période, pas perdue
     access = catalog_access_for(approved_seller)
     assert (access.level, access.unlimited) == (3, True)
 
 
 @pytest.mark.django_db
-def test_an_online_downgrade_also_switches_now_at_the_full_price(
+def test_an_online_downgrade_keeps_the_current_level_until_the_due_date(
     approved_seller,
     subscribe,
     seller_client,
@@ -129,29 +141,33 @@ def test_an_online_downgrade_also_switches_now_at_the_full_price(
 
     lower = payment.subscription
     lower.refresh_from_db()
-    assert lower.starts_at <= timezone.now()
+    assert lower.starts_at == current.ends_at  # pas tout de suite : à la fin du niveau payé
     current.refresh_from_db()
-    assert current.status == "replaced"
-    assert catalog_access_for(approved_seller).level == 1  # tout de suite, pas à l'échéance
+    # Comme un renouvellement (DEC-124) : la période en cours passe « expired » dès qu'une
+    # suivante est créée, même si elle démarre dans le futur. Elle garde son historique de
+    # paiement, n'est jamais « replaced » (rien n'est remplacé ni perdu, DEC-168).
+    assert current.status == "expired"
+    assert catalog_access_for(approved_seller).level == 3  # niveau 3 gardé jusqu'à l'échéance
+    assert catalog_access_for(approved_seller, current.ends_at + timedelta(seconds=1)).level == 1
 
 
 # --- Relecture D : effet réel sur le catalogue (DEC-21/DEC-23), pas seulement sur l'accès -------
 
 
 @pytest.mark.django_db
-def test_D_after_an_immediate_downgrade_a_level_3_product_is_hidden_and_unorderable(
+def test_D_after_an_immediate_upgrade_a_level_3_product_becomes_orderable_right_away(
     approved_seller,
     subscribe,
     seller_client,
     dakar,
     online,  # noqa: F811
 ):
-    """Une descente immédiate (DEC-161) doit vraiment retirer, via l'API, les produits dont la
-    commission dépasse le nouveau seuil (DEC-136) : liste vendeur et création de commande."""
+    """Une montée immédiate (DEC-168) doit vraiment ouvrir, via l'API, les produits dont la
+    commission est couverte par le nouveau seuil (DEC-136) : liste vendeur et création de
+    commande, sans attendre le renouvellement."""
     from apps.catalog.models import Product
 
-    _past_commitment(approved_seller, subscribe)
-    subscribe(approved_seller, 3)
+    subscribe(approved_seller, 1)
     product = Product.objects.create(
         name="Produit niveau 3",
         description="Description",
@@ -163,15 +179,15 @@ def test_D_after_an_immediate_downgrade_a_level_3_product_is_hidden_and_unordera
     )
     client = seller_client(approved_seller)
     before = client.get("/api/v1/seller/products").json()
-    assert str(product.public_id) in {item["id"] for item in before["results"]}
+    assert str(product.public_id) not in {item["id"] for item in before["results"]}
 
-    assert _start(seller_client, approved_seller, level=1).status_code == 201
+    assert _start(seller_client, approved_seller, level=3).status_code == 201
     payment = SubscriptionPayment.objects.get(provider="bictorys")
-    _notify(_paid(payment.provider_reference, amount=9_900))
-    assert catalog_access_for(approved_seller).level == 1
+    _notify(_paid(payment.provider_reference, amount=payment.amount_xof))
+    assert catalog_access_for(approved_seller).level == 3
 
     after = client.get("/api/v1/seller/products").json()
-    assert str(product.public_id) not in {item["id"] for item in after["results"]}
+    assert str(product.public_id) in {item["id"] for item in after["results"]}
 
     order_response = client.post(
         "/api/v1/seller/orders",
@@ -189,5 +205,56 @@ def test_D_after_an_immediate_downgrade_a_level_3_product_is_hidden_and_unordera
         format="json",
     )
 
-    assert order_response.status_code == 400
-    assert order_response.json()["error"]["code"] == "unknown_product"
+    assert order_response.status_code == 201
+
+
+@pytest.mark.django_db
+def test_D_a_downgrade_keeps_a_level_3_product_orderable_until_the_due_date(
+    approved_seller,
+    subscribe,
+    seller_client,
+    dakar,
+    online,  # noqa: F811
+):
+    """DEC-168 : une descente ne doit rien retirer avant l'échéance payée (plus de jours
+    perdus) : le catalogue du niveau actuel reste ouvert tant que la nouvelle période (au
+    niveau inférieur) n'a pas commencé."""
+    from apps.catalog.models import Product
+
+    _past_commitment(approved_seller, subscribe)
+    current = subscribe(approved_seller, 3)
+    product = Product.objects.create(
+        name="Produit niveau 3",
+        description="Description",
+        price_xof=50_000,
+        commission_xof=12_000,
+        stock_available=5,
+        status=Product.Status.PUBLISHED,
+        visible_in_trial=True,
+    )
+    client = seller_client(approved_seller)
+
+    assert _start(seller_client, approved_seller, level=1).status_code == 201
+    payment = SubscriptionPayment.objects.get(provider="bictorys")
+    _notify(_paid(payment.provider_reference, amount=9_900))
+
+    after = client.get("/api/v1/seller/products").json()
+    assert str(product.public_id) in {item["id"] for item in after["results"]}  # gardé
+
+    order_response = client.post(
+        "/api/v1/seller/orders",
+        {
+            "items": [{"product_id": str(product.public_id), "quantity": 1}],
+            "customer": {
+                "name": "Awa Diop",
+                "phone": "+221770000001",
+                "address": "Médina, rue 11",
+                "landmark": "Près de la mosquée",
+            },
+            "delivery_city_id": dakar.id,
+            "client_confirmed": True,
+        },
+        format="json",
+    )
+    assert order_response.status_code == 201
+    assert catalog_access_for(approved_seller, current.ends_at + timedelta(seconds=1)).level == 1
