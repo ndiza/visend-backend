@@ -218,7 +218,7 @@ PAYOUT_PASSWORD_MAX_FAILURES = int(os.environ.get("PAYOUT_PASSWORD_MAX_FAILURES"
 PAYOUT_PASSWORD_LOCKOUT_SECONDS = int(os.environ.get("PAYOUT_PASSWORD_LOCKOUT_SECONDS", 3600))
 # Lien WhatsApp de l'e-mail d'alerte « compte de versement modifié ».
 SUPPORT_WHATSAPP_NUMBER = os.environ.get("SUPPORT_WHATSAPP_NUMBER", "")
-# Limites de fichiers de la messagerie (DEC-162) : PROPOSITION — NON VALIDÉE (Q-1), protection
+# Limites de fichiers de la messagerie (DEC-162) : valeurs confirmées par DEC-170, protection
 # du disque (modèle Amazon / WhatsApp), pas une règle métier. Un changement demande un
 # redémarrage, pas un redéploiement.
 MESSAGE_MAX_FILES_PER_MESSAGE = int(os.environ.get("MESSAGE_MAX_FILES_PER_MESSAGE", 5))
