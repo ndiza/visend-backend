@@ -211,3 +211,92 @@ def test_dec116_the_admin_sees_email_and_payout_state(admin_client, make_seller)
 
     found = admin_client.get(f"{URL}?search=awa.diop@").json()
     assert [row["id"] for row in found["results"]] == [str(seller.public_id)]
+
+
+# --- Lot L4 (DEC-163) : lecture seule d'un vendeur suspendu, hors contestation ---------------
+
+
+def _suspend(candidate, admin_client):
+    admin_client.post(f"{URL}/{candidate.public_id}/approve")
+    admin_client.post(
+        f"{URL}/{candidate.public_id}/suspend", {"reason": "Trop de refus"}, format="json"
+    )  # noqa: E501
+    return candidate
+
+
+def test_L4_B_29_a_suspended_seller_keeps_read_only_access_to_its_history(
+    candidate, admin_client, subscribe, seller_client, product, make_order
+):
+    _suspend(candidate, admin_client)
+    order = make_order(seller=candidate)
+    client = seller_client(candidate)
+
+    assert client.get(f"/api/v1/seller/orders/{order.public_id}").status_code == 200
+    assert client.get("/api/v1/seller/orders").status_code == 200
+    assert client.get("/api/v1/seller/commissions").status_code == 200
+    assert client.get("/api/v1/seller/payouts").status_code == 200
+    assert client.get("/api/v1/seller/messages").status_code == 200
+
+
+def test_L4_B_30_a_suspended_seller_cannot_browse_the_catalog_nor_order(
+    candidate, admin_client, seller_client, product
+):
+    """Non-régression explicite (déjà conforme avant L4, DEC-80)."""
+    _suspend(candidate, admin_client)
+    client = seller_client(candidate)
+
+    assert client.get("/api/v1/seller/products").json()["count"] == 0
+
+
+def test_L4_B_31_a_suspended_seller_cannot_change_its_payout_account(
+    candidate, admin_client, seller_client
+):  # noqa: E501
+    _suspend(candidate, admin_client)
+
+    response = seller_client(candidate).put(
+        "/api/v1/seller/payout-account",
+        {"wallet": "orange_money", "phone": "+221770000099", "account_name": "Autre"},
+        format="json",
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "account_suspended"
+
+
+# --- L4-R-01, L4-R-02 (non-régression DEC-80) ------------------------------------------------
+
+
+def test_L4_R_01_commissions_stay_frozen_for_a_suspended_seller_before_any_appeal(
+    candidate, admin_client, make_order
+):
+    from apps.commissions.models import Commission
+    from apps.commissions.services import CommissionError, create_payout
+
+    admin_client.post(f"{URL}/{candidate.public_id}/approve")
+    candidate.refresh_from_db()
+    commission = Commission.objects.create(
+        order=make_order(seller=candidate),
+        seller=candidate,
+        amount_xof=3_000,
+        due_at=timezone.now(),  # noqa: E501
+    )
+    admin_client.post(f"{URL}/{candidate.public_id}/suspend", {"reason": "x"}, format="json")
+
+    with pytest.raises(CommissionError) as error:
+        create_payout([commission], admin=candidate.user)
+
+    assert error.value.code == "seller_suspended"
+
+
+def test_L4_R_02_in_progress_orders_are_not_automatically_changed_on_suspension(
+    candidate, admin_client, make_order
+):
+    """DEC-80 : décision au cas par cas sur les commandes en cours, inchangée par L4."""
+    admin_client.post(f"{URL}/{candidate.public_id}/approve")
+    order = make_order(seller=candidate)
+    before = order.status
+
+    admin_client.post(f"{URL}/{candidate.public_id}/suspend", {"reason": "x"}, format="json")
+
+    order.refresh_from_db()
+    assert order.status == before

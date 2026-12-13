@@ -10,7 +10,7 @@ from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.models import SellerProfile
+from apps.accounts.models import SellerProfile, SuspensionAppeal
 from apps.audit.services import record
 from apps.catalog.models import CatalogSettings, Product
 from apps.commissions.models import Commission
@@ -30,27 +30,60 @@ from apps.subscriptions.selectors import catalog_access_for, last_paid_subscript
 
 S = Order.Status
 
+
+class _PendingAppeal(serializers.Serializer):
+    seller_id = serializers.UUIDField()
+    full_name = serializers.CharField()
+    created_at = serializers.DateTimeField()
+    respond_by = serializers.DateTimeField()
+    overdue = serializers.BooleanField()
+
+
 _Counts = inline_serializer(
     name="AdminWorkQueues",
     fields={
-        name: serializers.IntegerField()
-        for name in (
-            "sellers_to_review",
-            "orders_to_confirm",
-            "orders_to_prepare",
-            "orders_to_ship",
-            "orders_shipping",
-            "cash_to_confirm",
-            "cash_overdue",
-            "payments_pending",
-            "refused_returns_pending",
-            "commissions_due",
-            "commissions_due_xof",
-            "awaiting_seller_overdue",
-            "disputes_open",
-        )
+        **{
+            name: serializers.IntegerField()
+            for name in (
+                "sellers_to_review",
+                "orders_to_confirm",
+                "orders_to_prepare",
+                "orders_to_ship",
+                "orders_shipping",
+                "cash_to_confirm",
+                "cash_overdue",
+                "payments_pending",
+                "refused_returns_pending",
+                "commissions_due",
+                "commissions_due_xof",
+                "awaiting_seller_overdue",
+                "disputes_open",
+            )
+        },
+        # DEC-163 (lot L4, A-10) : présent seulement pour l'admin, absent pour l'employé.
+        "pending_appeals": _PendingAppeal(many=True, required=False),
     },
 )
+
+
+def _pending_appeals() -> list[dict]:
+    now = timezone.now()
+    appeals = (
+        SuspensionAppeal.objects.filter(status=SuspensionAppeal.Status.PENDING)
+        .select_related("seller")
+        .order_by("respond_by")
+    )
+    return [
+        {
+            "seller_id": appeal.seller.public_id,
+            "full_name": appeal.seller.full_name,
+            "created_at": appeal.created_at,
+            "respond_by": appeal.respond_by,
+            "overdue": now > appeal.respond_by,
+        }
+        for appeal in appeals
+    ]
+
 
 AWAITING_SELLER_ALERT = timedelta(hours=24)  # DEC-100 : l'admin relance le vendeur
 EXPIRING_WITHIN = timedelta(days=3)  # DEC-103
@@ -298,6 +331,9 @@ class AdminDashboardView(APIView):
             # DEC-156 : ni montant ni tâche réservée à l'admin (argent, validation des vendeurs).
             for key in STAFF_HIDDEN_QUEUES:
                 counts.data.pop(key, None)
+        else:
+            # DEC-163 (A-10) : les contestations ne sont visibles que par l'admin.
+            counts.data["pending_appeals"] = _pending_appeals()
         return counts
 
 

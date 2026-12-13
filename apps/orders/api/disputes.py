@@ -11,7 +11,7 @@ from apps.orders.disputes import close_dispute, open_dispute
 from apps.orders.models import Dispute
 from apps.orders.services import OrderError
 
-_STATUS_CODES = {"not_found": 404}
+_STATUS_CODES = {"not_found": 404, "dispute_after_suspension": 403}
 
 
 def _error(request, exc: OrderError):

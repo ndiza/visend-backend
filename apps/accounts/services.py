@@ -688,8 +688,17 @@ S = SellerProfile.Status
 
 
 def _review(
-    seller: SellerProfile, admin, *, allowed_from: set, to_status: str, note: str, action: str
+    seller: SellerProfile,
+    admin,
+    *,
+    allowed_from: set,
+    to_status: str,
+    note: str,
+    action: str,
+    after_save=None,
 ) -> SellerProfile:
+    """``after_save`` : appelé avec le profil verrouillé, dans la même transaction, après
+    l'écriture au journal (ex. clôture d'une contestation en attente à la réactivation, A-9)."""
     from apps.audit.services import record
 
     with transaction.atomic():
@@ -707,6 +716,8 @@ def _review(
         locked.reviewed_at = timezone.now()
         locked.save()
         record(admin, action, locked, before=before, after={"status": to_status, "note": note})
+        if after_save is not None:
+            after_save(locked)
     seller.refresh_from_db()
     return seller
 
@@ -760,6 +771,12 @@ def suspend_seller(seller: SellerProfile, admin, reason: str) -> SellerProfile:
 
 
 def reactivate_seller(seller: SellerProfile, admin) -> SellerProfile:
+    def _close_pending_appeal(locked_seller):
+        # Import local : évite un cycle (apps.accounts.appeals importe `reactivate_seller`).
+        from apps.accounts.appeals import close_pending_appeal_on_reactivation
+
+        close_pending_appeal_on_reactivation(locked_seller, admin)
+
     return _review(
         seller,
         admin,
@@ -767,6 +784,7 @@ def reactivate_seller(seller: SellerProfile, admin) -> SellerProfile:
         to_status=S.APPROVED,
         note="",
         action="seller.reactivated",
+        after_save=_close_pending_appeal,
     )
 
 

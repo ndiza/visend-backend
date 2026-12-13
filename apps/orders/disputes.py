@@ -22,6 +22,17 @@ def open_dispute(seller: SellerProfile, *, order_public_id, reason: str, message
     order = Order.objects.filter(seller=seller, public_id=order_public_id).first()
     if order is None:
         raise OrderError("not_found", "Commande introuvable.")
+    # DEC-163 : un vendeur suspendu garde ses litiges sur une commande antérieure à la
+    # suspension en cours, mais ne peut pas en ouvrir un sur une commande plus récente.
+    if (
+        seller.status == SellerProfile.Status.SUSPENDED
+        and seller.reviewed_at is not None
+        and order.created_at >= seller.reviewed_at
+    ):
+        raise OrderError(
+            "dispute_after_suspension",
+            "Litige impossible sur cette commande pendant la suspension.",
+        )
     try:
         with transaction.atomic():
             dispute = Dispute.objects.create(

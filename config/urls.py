@@ -19,7 +19,9 @@ from apps.messaging.api.views import (
     AdminConversationsView,
     AdminConversationView,
     AdminUnreadView,
+    MessageAttachmentFileView,
     MessageFileView,
+    SellerMessagesStatusView,
     SellerMessagesView,
     SellerUnreadView,
 )
@@ -81,6 +83,9 @@ api_v1: list = [
     path("seller/announcements", SellerAnnouncementsView.as_view(), name="seller-announcements"),
     path("seller/messages", SellerMessagesView.as_view(), name="seller-messages"),
     path("seller/messages/unread", SellerUnreadView.as_view(), name="seller-messages-unread"),
+    path(
+        "seller/messages/status", SellerMessagesStatusView.as_view(), name="seller-messages-status"
+    ),
     path("admin/conversations", AdminConversationsView.as_view(), name="admin-conversations"),
     path(
         "admin/conversations/<uuid:public_id>/messages",
@@ -89,6 +94,11 @@ api_v1: list = [
     ),
     path("admin/messages/unread", AdminUnreadView.as_view(), name="admin-messages-unread"),
     path("messages/<uuid:public_id>/file", MessageFileView.as_view(), name="message-file"),
+    path(
+        "messages/files/<uuid:public_id>",
+        MessageAttachmentFileView.as_view(),
+        name="message-attachment-file",
+    ),
     path("seller/training-links", SellerTrainingLinksView.as_view(), name="seller-training-links"),
     path("admin/journal", AdminJournalView.as_view(), name="admin-journal"),
     path(

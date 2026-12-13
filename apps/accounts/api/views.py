@@ -3,6 +3,7 @@
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from drf_spectacular.utils import extend_schema, inline_serializer
@@ -13,7 +14,8 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from apps.accounts.models import SellerProfile
+from apps.accounts.appeals import submit_appeal
+from apps.accounts.models import SellerProfile, SuspensionAppeal
 from apps.accounts.selectors import payout_hold_until
 from apps.accounts.services import (
     AccountError,
@@ -46,6 +48,10 @@ _ERROR_STATUS = {
     "payout_change_locked": 429,
     "payout_password_locked": 429,
     "payout_change_in_progress": status.HTTP_409_CONFLICT,
+    # DEC-163 : contestation d'une suspension.
+    "not_suspended": status.HTTP_409_CONFLICT,
+    "appeal_pending": status.HTTP_409_CONFLICT,
+    "no_pending_appeal": status.HTTP_409_CONFLICT,
 }
 
 
@@ -500,3 +506,94 @@ class SellerVerificationDocumentsView(APIView):
             return _account_error(request, exc)
         request.user.refresh_from_db()
         return Response(me_payload(request.user))
+
+
+class SuspensionAppealSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(source="public_id", read_only=True)
+    overdue = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SuspensionAppeal
+        fields = [
+            "id",
+            "text",
+            "created_at",
+            "respond_by",
+            "status",
+            "response",
+            "responded_at",
+            "overdue",
+        ]
+
+    def get_overdue(self, appeal) -> bool:
+        return (
+            appeal.status == SuspensionAppeal.Status.PENDING and timezone.now() > appeal.respond_by
+        )
+
+
+class SuspensionAppealCreateSerializer(serializers.Serializer):
+    # Les règles exactes (texte requis, 1 000 caractères max) sont vérifiées par
+    # `submit_appeal`, pour renvoyer les codes d'erreur métier attendus (`text_required`,
+    # `text_too_long`), comme les autres services de ce module.
+    text = serializers.CharField(required=False, allow_blank=True, max_length=10_000)
+
+
+_SuspensionStateSerializer = inline_serializer(
+    "SellerSuspensionAppealState",
+    {
+        "suspended": serializers.BooleanField(),
+        "reason": serializers.CharField(),
+        "suspended_at": serializers.DateTimeField(allow_null=True),
+        "can_appeal": serializers.BooleanField(),
+        "current": SuspensionAppealSerializer(allow_null=True),
+    },
+)
+
+
+class SellerSuspensionAppealView(APIView):
+    """DEC-163 : un vendeur suspendu peut contester, l'admin répond sous 5 jours ouvrés."""
+
+    permission_classes = [IsSeller]
+
+    @extend_schema(responses=_SuspensionStateSerializer)
+    def get(self, request):
+        seller = request.user.seller_profile
+        # DEC-163 : seule la contestation de la suspension EN COURS compte. `suspended_at`
+        # est la copie de `reviewed_at` au dépôt (conception §4.3) : une contestation d'une
+        # suspension précédente (levée puis suspendu de nouveau, ou maintenue puis suspendu
+        # de nouveau) ne doit jamais réapparaître ici.
+        current = (
+            seller.suspension_appeals.filter(suspended_at=seller.reviewed_at)
+            .order_by("-created_at")
+            .first()
+            if seller.reviewed_at is not None
+            else None
+        )
+        suspended = seller.status == SellerProfile.Status.SUSPENDED
+        pending = current is not None and current.status == SuspensionAppeal.Status.PENDING
+        return Response(
+            {
+                "suspended": suspended,
+                "reason": seller.review_note,
+                # `.isoformat()` directement (pas le datetime brut) : la représentation JSON
+                # de DRF transformerait `+00:00` en `Z`, alors que l'écran compare à la valeur
+                # ISO exacte de `reviewed_at` (L4-B-57).
+                "suspended_at": seller.reviewed_at.isoformat() if suspended else None,
+                "can_appeal": suspended and not pending,
+                "current": SuspensionAppealSerializer(current).data if current else None,
+            }
+        )
+
+    @extend_schema(
+        request=SuspensionAppealCreateSerializer, responses={201: SuspensionAppealSerializer}
+    )
+    def post(self, request):
+        payload = SuspensionAppealCreateSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            appeal = submit_appeal(
+                request.user.seller_profile, text=payload.validated_data.get("text", "")
+            )
+        except AccountError as exc:
+            return _account_error(request, exc)
+        return Response(SuspensionAppealSerializer(appeal).data, status=status.HTTP_201_CREATED)

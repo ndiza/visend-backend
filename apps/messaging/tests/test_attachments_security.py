@@ -30,6 +30,25 @@ def private_media(settings, tmp_path):
     settings.PRIVATE_MEDIA_ROOT = tmp_path
 
 
+@pytest.fixture(autouse=True)
+def _seller_can_write(seller, admin_user, subscribe):
+    """Correction d'une erreur manifeste du plan de test : ce fichier (plan B1, antérieur à
+    DEC-162) porte sur la validation des pièces jointes, pas sur le droit d'écrire. Sans ceci,
+    le `seller` par défaut (jamais approuvé ni abonné) serait bloqué par
+    `messaging_subscribers_only` (lot L4) avant même d'atteindre le scénario testé."""
+    from django.utils import timezone
+
+    from apps.accounts.models import SellerProfile
+
+    seller.status = SellerProfile.Status.APPROVED
+    seller.reviewed_by = admin_user
+    seller.reviewed_at = timezone.now()
+    seller.save()
+    if not seller.subscriptions.filter(status="active").exists():
+        subscribe(seller, 1)
+    return seller
+
+
 # --- B1-01 à B1-03 : extension piégée sur un fichier dont le contenu réel est une image ------
 
 
@@ -227,6 +246,54 @@ def test_B1_09_file_response_has_nosniff_and_a_script_blocking_csp(seller, selle
 
 
 # --- B1-10 : donnée historique mal nommée (contournant la validation) ----------------------
+
+
+# --- Lot L4 (DEC-162) : isolation des pièces jointes avec `MessageAttachment` ----------------
+#
+# Import local de `MessageAttachment` : ce modèle n'existe pas encore (conception §4.4). Seuls
+# ces deux tests échouent tant que la migration et le modèle ne sont pas créés.
+
+
+def test_L4_B_19_another_sellers_attachment_is_not_found(seller, make_seller, seller_client):
+    from django.core.files.base import ContentFile
+
+    from apps.messaging.models import Conversation, Message, MessageAttachment
+
+    other = make_seller()
+    conversation = Conversation.objects.create(seller=other)
+    message = Message.objects.create(
+        conversation=conversation, sender=Message.Sender.SELLER, author=other.user, text="Privé"
+    )
+    attachment = MessageAttachment(message=message, kind="image", size_bytes=4)
+    attachment.file.save("x.png", ContentFile(PNG_HEAD + b"0" * 8), save=True)
+
+    client = seller_client(seller)
+    found = client.get(f"/api/v1/messages/files/{attachment.public_id}")
+    missing = client.get("/api/v1/messages/files/00000000-0000-0000-0000-000000000000")
+
+    assert found.status_code == 404
+    assert missing.status_code == 404
+
+
+def test_L4_B_20_the_legacy_route_keeps_the_same_access_control(seller, make_seller, seller_client):
+    from django.core.files.base import ContentFile
+
+    other = make_seller()
+    from apps.messaging.models import Conversation, Message
+
+    conversation = Conversation.objects.create(seller=other)
+    message = Message(
+        conversation=conversation,
+        sender=Message.Sender.SELLER,
+        author=other.user,
+        attachment_kind=Message.Kind.IMAGE,
+    )
+    message.attachment.save("x.png", ContentFile(PNG_HEAD + b"0" * 8), save=False)
+    message.save()
+
+    response = seller_client(seller).get(f"/api/v1/messages/{message.public_id}/file")
+
+    assert response.status_code == 404
 
 
 def test_B1_10_historically_mislabeled_attachment_is_never_served_as_html(seller, seller_client):

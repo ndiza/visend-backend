@@ -2032,6 +2032,51 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdminSellerDetail'
           description: ''
+  /api/v1/admin/sellers/{public_id}/appeal-response:
+    post:
+      operationId: v1_admin_sellers_appeal_response_create
+      description: 'DEC-163 : réservé à l''admin (`IsAdminRole` du `viewset`), jamais
+        l''employé.'
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Nom ou bout de téléphone du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par statut
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppealResponse'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AppealResponse'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AppealResponse'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSellerDetail'
+          description: ''
   /api/v1/admin/sellers/{public_id}/approve:
     post:
       operationId: v1_admin_sellers_approve_create
@@ -2899,6 +2944,31 @@ paths:
                 type: string
                 format: binary
           description: ''
+  /api/v1/messages/files/{public_id}:
+    get:
+      operationId: v1_messages_files_retrieve
+      description: |-
+        Pièce jointe (DEC-162, `MessageAttachment`) : même contrôle d'accès que
+        `MessageFileView`, par pièce jointe plutôt que par message (plusieurs par message).
+      parameters:
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+          description: ''
   /api/v1/public/home:
     get:
       operationId: v1_public_home_retrieve
@@ -3160,6 +3230,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Message'
+          description: ''
+  /api/v1/seller/messages/status:
+    get:
+      operationId: v1_seller_messages_status_retrieve
+      description: 'DEC-162 : dit à l''écran s''il peut écrire, pourquoi sinon, et
+        ce qu''il reste de quota.'
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SellerMessagesStatus'
           description: ''
   /api/v1/seller/messages/unread:
     get:
@@ -3807,6 +3893,48 @@ paths:
       responses:
         '204':
           description: No response body
+  /api/v1/seller/suspension-appeal:
+    get:
+      operationId: v1_seller_suspension_appeal_retrieve
+      description: 'DEC-163 : un vendeur suspendu peut contester, l''admin répond
+        sous 5 jours ouvrés.'
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SellerSuspensionAppealState'
+          description: ''
+    post:
+      operationId: v1_seller_suspension_appeal_create
+      description: 'DEC-163 : un vendeur suspendu peut contester, l''admin répond
+        sous 5 jours ouvrés.'
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuspensionAppealCreate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SuspensionAppealCreate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SuspensionAppealCreate'
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuspensionAppeal'
+          description: ''
   /api/v1/seller/training-links:
     get:
       operationId: v1_seller_training_links_list
@@ -4410,7 +4538,13 @@ components:
           type: object
           additionalProperties: {}
           readOnly: true
+        appeal:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
       required:
+      - appeal
       - created_at
       - documents_submitted
       - email
@@ -4581,6 +4715,10 @@ components:
           type: integer
         disputes_open:
           type: integer
+        pending_appeals:
+          type: array
+          items:
+            $ref: '#/components/schemas/_PendingAppeal'
       required:
       - awaiting_seller_overdue
       - cash_overdue
@@ -4621,6 +4759,17 @@ components:
       - label
       - number
       - updated_at
+    AppealResponse:
+      type: object
+      properties:
+        decision:
+          $ref: '#/components/schemas/DecisionEnum'
+        response:
+          type: string
+          maxLength: 1000
+      required:
+      - decision
+      - response
     CarrierKindEnum:
       enum:
       - visend_courier
@@ -4886,6 +5035,14 @@ components:
             $ref: '#/components/schemas/_ReturnedItem'
       required:
       - items
+    DecisionEnum:
+      enum:
+      - lifted
+      - upheld
+      type: string
+      description: |-
+        * `lifted` - lifted
+        * `upheld` - upheld
     Delivery:
       type: object
       properties:
@@ -5173,6 +5330,12 @@ components:
           additionalProperties: {}
           nullable: true
           readOnly: true
+        attachments:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
         order:
           type: object
           additionalProperties: {}
@@ -5188,6 +5351,7 @@ components:
           nullable: true
       required:
       - attachment
+      - attachments
       - created_at
       - id
       - order
@@ -6304,6 +6468,31 @@ components:
       - id
       - kind
       - size_bytes
+    SellerMessagesStatus:
+      type: object
+      properties:
+        can_write:
+          type: boolean
+        reason:
+          type: string
+        max_files_per_message:
+          type: integer
+        files_left_today:
+          type: integer
+        bytes_left_today:
+          type: integer
+        max_image_bytes:
+          type: integer
+        max_video_bytes:
+          type: integer
+      required:
+      - bytes_left_today
+      - can_write
+      - files_left_today
+      - max_files_per_message
+      - max_image_bytes
+      - max_video_bytes
+      - reason
     SellerNotification:
       type: object
       properties:
@@ -6617,6 +6806,29 @@ components:
         * `expired` - Expirée
         * `cancelled` - Annulée
         * `replaced` - Remplacée
+    SellerSuspensionAppealState:
+      type: object
+      properties:
+        suspended:
+          type: boolean
+        reason:
+          type: string
+        suspended_at:
+          type: string
+          format: date-time
+          nullable: true
+        can_appeal:
+          type: boolean
+        current:
+          allOf:
+          - $ref: '#/components/schemas/SuspensionAppeal'
+          nullable: true
+      required:
+      - can_appeal
+      - current
+      - reason
+      - suspended
+      - suspended_at
     SellerTrainingLink:
       type: object
       properties:
@@ -6639,14 +6851,15 @@ components:
       - url
     Send:
       type: object
+      description: |-
+        `files` (0 à N) n'est pas déclaré ici : au moins deux fichiers de même clé ne peuvent
+        pas être représentés par un `FileField` DRF ; ils sont lus directement sur
+        `request.FILES.getlist("files")` par `_send`. Le champ `file` (singulier, compatibilité)
+        l'est de la même façon.
       properties:
         text:
           type: string
           maxLength: 4000
-        file:
-          type: string
-          format: uri
-          nullable: true
         order_id:
           type: string
           format: uuid
@@ -6886,6 +7099,57 @@ components:
         * `active` - active
         * `grace` - grace
         * `expired` - expired
+    SuspensionAppeal:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        text:
+          type: string
+          maxLength: 1000
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        respond_by:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/SuspensionAppealStatusEnum'
+        response:
+          type: string
+          maxLength: 1000
+        responded_at:
+          type: string
+          format: date-time
+          nullable: true
+        overdue:
+          type: boolean
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - overdue
+      - respond_by
+      - text
+    SuspensionAppealCreate:
+      type: object
+      properties:
+        text:
+          type: string
+          maxLength: 10000
+    SuspensionAppealStatusEnum:
+      enum:
+      - pending
+      - lifted
+      - upheld
+      type: string
+      description: |-
+        * `pending` - En attente
+        * `lifted` - Levée
+        * `upheld` - Maintenue
     ToStatusEnum:
       enum:
       - cancelled
@@ -7080,6 +7344,28 @@ components:
       - status
       - stock_available
       - visible_from_level
+    _PendingAppeal:
+      type: object
+      properties:
+        seller_id:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        respond_by:
+          type: string
+          format: date-time
+        overdue:
+          type: boolean
+      required:
+      - created_at
+      - full_name
+      - overdue
+      - respond_by
+      - seller_id
     _Plan:
       type: object
       properties:

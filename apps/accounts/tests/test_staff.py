@@ -257,3 +257,28 @@ def test_the_employee_cannot_confirm_or_give_back_money(staff, make_order, actio
 def test_the_employee_cannot_delete_a_product_nor_edit_categories(staff, product):
     assert staff.delete(f"/api/v1/admin/products/{product.public_id}").status_code == 403
     assert staff.post("/api/v1/admin/categories", {"name": "Z"}, format="json").status_code == 403
+
+
+# --- L4-R-03 (non-régression DEC-156) : l'employé garde ses droits du quotidien -------------
+
+
+def test_L4_R_03_the_employee_keeps_messaging_disputes_and_deliveries_despite_L4(
+    staff, seller, make_order
+):
+    message = staff.post(
+        f"/api/v1/admin/conversations/{seller.public_id}/messages",
+        {"text": "Bonjour, où en êtes-vous ?"},
+        format="json",
+    )
+    assert message.status_code == 201
+
+    order = make_order(seller=seller)
+    dispute_queue = staff.get("/api/v1/admin/disputes")  # file des litiges : lecture (IsTeam)
+    assert dispute_queue.status_code == 200
+
+    delivery = staff.post(
+        f"/api/v1/admin/orders/{order.public_id}/transitions",
+        {"to_status": "confirmed"},
+        format="json",
+    )
+    assert delivery.status_code == 200

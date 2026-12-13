@@ -182,3 +182,55 @@ class PayoutAccountChange(models.Model):
 
     def __str__(self):
         return f"Changement de versement {self.seller_id} ({self.created_at:%Y-%m-%d %H:%M})"
+
+
+class SuspensionAppeal(PublicIdModel, TimeStampedModel):
+    """Contestation d'une suspension par le vendeur (DEC-163) : l'admin répond sous 5 jours
+    ouvrés (« levée » réactive le vendeur, « maintenue » ne change rien)."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "En attente"
+        LIFTED = "lifted", "Levée"
+        UPHELD = "upheld", "Maintenue"
+
+    seller = models.ForeignKey(
+        SellerProfile, on_delete=models.PROTECT, related_name="suspension_appeals"
+    )
+    # Copie de `reviewed_at` au dépôt : rattache la demande à cette suspension précise, même
+    # si le vendeur est réactivé puis suspendu de nouveau plus tard.
+    suspended_at = models.DateTimeField()
+    text = models.TextField(max_length=1000)
+    respond_by = models.DateTimeField()
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.PENDING)
+    response = models.TextField(max_length=1000, blank=True)
+    responded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    responded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=["pending", "lifted", "upheld"]),
+                name="appeal_status_valid",
+            ),
+            # Une seule contestation ouverte à la fois par vendeur (H-21 : une nouvelle est
+            # possible après une réponse « maintenue », pas pendant qu'une est « en attente »).
+            models.UniqueConstraint(
+                fields=["seller"],
+                condition=Q(status="pending"),
+                name="appeal_one_pending_per_seller",
+            ),
+            models.CheckConstraint(
+                condition=Q(status="pending") | (Q(responded_at__isnull=False) & ~Q(response="")),
+                name="appeal_answered_has_response",
+            ),
+        ]
+        indexes = [models.Index(fields=["seller", "-created_at"], name="appeal_recent_idx")]
+
+    def __str__(self):
+        return f"Contestation {self.seller_id} ({self.created_at:%Y-%m-%d %H:%M})"

@@ -42,5 +42,10 @@ urlpatterns = [
         views.SellerVerificationDocumentsView.as_view(),
         name="seller-verification-documents",
     ),
+    path(
+        "seller/suspension-appeal",
+        views.SellerSuspensionAppealView.as_view(),
+        name="seller-suspension-appeal",
+    ),
     *router.urls,
 ]
