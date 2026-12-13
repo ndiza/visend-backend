@@ -103,7 +103,11 @@ def create_checkout(
 
 
 def session_status(session_id: str) -> dict:
-    """État relu chez SasPay : {"status": PENDING|PAID|EXPIRED|CANCELLED, "transaction_status"}."""
+    """État relu chez SasPay : {"status", "transaction_status"}. Statuts de `status` (la
+    SESSION, pas la transaction) observés en production : PENDING, PAID, FAILED, EXPIRED,
+    CANCELLED. `status == "FAILED"` n'est PAS un état terminal : SasPay propose « Réessayer »
+    sur la même session même après un FAILED (constaté en production le 12/12/2026) ; seuls
+    EXPIRED et CANCELLED le sont (voir `apps.subscriptions.online.reconcile_saspay`)."""
     data = _call("GET", f"/api/v1/checkout-sessions/{urllib.parse.quote(session_id)}/status/")
     return {
         "status": str(data.get("status") or ""),
