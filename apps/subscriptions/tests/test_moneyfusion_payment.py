@@ -81,6 +81,33 @@ def test_dec169_the_secret_api_url_is_never_logged_on_an_http_error(settings, mo
     assert "marchand-secret-xyz" not in caplog.text
 
 
+def test_dec169_status_reads_the_real_production_response(monkeypatch):
+    """Réponse réelle de paiementNotif du 14/12/2026 (champs non sensibles conservés)."""
+    import io
+    import json
+
+    body = {
+        "statut": True,
+        "data": {
+            "statut": "paid",
+            "Montant": 9603,
+            "frais": 297,
+            "moyen": "wave-senegal",
+            "tokenPay": "tok",
+        },
+    }
+
+    def fake_urlopen(request, timeout=20):
+        return io.BytesIO(json.dumps(body).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    state = moneyfusion.payment_status("tok")
+    assert state["status"] == "paid"
+    assert state["amount"] == 9603
+    assert state["fees"] == 297
+    assert state["method"] == "wave-senegal"
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
@@ -151,6 +178,46 @@ def test_dec169_a_different_amount_on_reread_is_never_activated(
     response = APIClient().post(WEBHOOK, _event(), format="json")
 
     assert response.status_code == 200
+    assert SubscriptionPayment.objects.get().status == "pending"
+    assert catalog_access_for(approved_seller).subscription_state == "none"
+
+
+@pytest.mark.django_db
+def test_dec169_amount_plus_fees_equal_to_the_price_is_activated(
+    approved_seller, seller_client, gateway
+):
+    """Cas réel du 14/12/2026 : Wave débite 9 900, MoneyFusion renvoie Montant 9 603 et
+    frais 297. Le payeur a réglé le prix complet : l'abonnement est activé."""
+    seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+    price = SubscriptionPayment.objects.get().amount_xof
+    gateway["tokens"]["token-1"] = {
+        "status": "paid",
+        "amount": price - 297,
+        "fees": 297,
+        "method": "wave-senegal",
+    }
+
+    APIClient().post(WEBHOOK, _event(), format="json")
+
+    assert SubscriptionPayment.objects.get().status == "succeeded"
+    assert catalog_access_for(approved_seller).subscription_state == "active"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("amount, fees", [(9_000, 297), (9_000, None), (9_603, -1)])
+def test_dec169_less_than_the_price_is_never_activated(
+    approved_seller, seller_client, gateway, amount, fees
+):
+    seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+    gateway["tokens"]["token-1"] = {
+        "status": "paid",
+        "amount": amount,
+        "fees": fees,
+        "method": "wave",
+    }
+
+    APIClient().post(WEBHOOK, _event(), format="json")
+
     assert SubscriptionPayment.objects.get().status == "pending"
     assert catalog_access_for(approved_seller).subscription_state == "none"
 

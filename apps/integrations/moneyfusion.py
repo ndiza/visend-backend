@@ -135,5 +135,8 @@ def payment_status(token: str) -> dict:
     return {
         "status": status if isinstance(status, str) else "",
         "amount": parse_amount_xof(inner.get("Montant")),
+        # Observé en production le 14/12/2026 : `Montant` est ce que reçoit le marchand,
+        # `frais` ce que garde MoneyFusion (9 603 + 297 pour un paiement Wave de 9 900).
+        "fees": parse_amount_xof(inner.get("frais")),
         "method": str(inner.get("moyen") or ""),
     }

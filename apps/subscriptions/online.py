@@ -414,7 +414,15 @@ def _reconcile_moneyfusion_reference(reference: str) -> str:
     if status == "paid":
 
         def matches(payment):  # anti-fraude : montant recontrôlé, jamais celui de l'avis
-            return state["amount"] is not None and state["amount"] == payment.amount_xof
+            # Le payeur doit avoir réglé exactement le prix : soit les frais lui sont ajoutés
+            # (`Montant` == prix, DEC-171), soit MoneyFusion les retient sur ce que reçoit le
+            # marchand (`Montant` + `frais` == prix, constaté le 14/12/2026). Jamais moins.
+            amount, fees = state["amount"], state.get("fees")
+            if amount is None:
+                return False
+            if amount == payment.amount_xof:
+                return True
+            return fees is not None and fees >= 0 and amount + fees == payment.amount_xof
 
         return _activate(reference, provider=MONEYFUSION, method=state["method"], check=matches)
     # Aucune clôture automatique : la documentation ne dit pas si `failure` ou `no paid`
