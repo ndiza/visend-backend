@@ -182,19 +182,25 @@ def test_an_unreachable_saspay_leaves_the_payment_untouched(
 
 
 @pytest.mark.django_db
-def test_with_bictorys_as_the_active_provider_the_command_does_nothing(
-    settings, monkeypatch, capsys
+def test_with_bictorys_as_the_active_provider_but_saspay_still_configured_it_is_still_read(
+    settings, approved_seller, seller_client, gateway, capsys
 ):
-    settings.PAYMENT_PROVIDER = "bictorys"
-
-    def must_not_be_called(session_id):
-        raise AssertionError("SasPay ne doit pas être appelé : bictorys est le prestataire actif")
-
-    monkeypatch.setattr(saspay, "session_status", must_not_be_called)
+    """Correction du 14/12/2026 : la commande relit tout prestataire configuré, pas seulement
+    celui actif — un paiement SasPay en attente laissé par un ancien `PAYMENT_PROVIDER` doit
+    pouvoir se clôturer ou s'activer même après le passage à bictorys (ou MoneyFusion)."""
+    _checkout(seller_client, approved_seller)
+    payment = SubscriptionPayment.objects.get()
+    gateway["sessions"][payment.provider_reference] = {
+        "status": "PAID",
+        "transaction_status": "SUCCESS",
+    }
+    settings.PAYMENT_PROVIDER = "bictorys"  # changé après le paiement SasPay en attente
 
     call_command("reconcile_saspay_payments")
 
-    assert "n'est le prestataire de paiement actif" in capsys.readouterr().out
+    payment.refresh_from_db()
+    assert payment.status == "succeeded"
+    assert "activated : 1" in capsys.readouterr().out
 
 
 @pytest.mark.django_db

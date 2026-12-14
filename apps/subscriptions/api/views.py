@@ -268,19 +268,12 @@ class SellerPaymentSyncView(APIView):
 
     @extend_schema(request=None, responses={204: None})
     def post(self, request):
-        from apps.subscriptions.online import (
-            MONEYFUSION,
-            SASPAY,
-            active_provider,
-            reconcile_moneyfusion,
-            reconcile_saspay,
-        )
+        from apps.subscriptions.online import reconcile_pending_payments
 
-        provider = active_provider()
-        if provider == MONEYFUSION:
-            reconcile_moneyfusion(request.user.seller_profile)
-        elif provider == SASPAY:
-            reconcile_saspay(request.user.seller_profile)
+        # Relit chaque prestataire configuré (pas seulement celui actif) : un paiement laissé
+        # en attente par un ancien prestataire, après un changement de PAYMENT_PROVIDER, doit
+        # aussi pouvoir se clôturer ou s'activer ici (incident du 14/12/2026).
+        reconcile_pending_payments(request.user.seller_profile)
         return Response(status=204)
 
 

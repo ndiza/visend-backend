@@ -29,6 +29,13 @@ Bictorys restent branchés en réserve, inactifs.
      niveau confirmée pendant que ce lien de paiement attendait), et que le calcul à jour
      remplacerait une période que le devis n'annonçait pas, rien n'est remplacé : l'argent est
      pris, la demande est annulée, l'admin est prévenu (même schéma que `upgrade_too_late`).
+   - Incident du 14/12/2026 : un changement de `PAYMENT_PROVIDER` ne doit jamais laisser un
+     paiement en attente de l'ancien prestataire sans relecture (sinon DEC-166 bloque le
+     vendeur indéfiniment). `reconcile_pending_payments` relit donc CHAQUE prestataire
+     configuré (SasPay et/ou MoneyFusion), pas seulement celui actif : `start_checkout` (avant
+     de refuser pour DEC-166), la commande planifiée `reconcile_saspay_payments` et la
+     synchronisation vendeur (`POST /seller/subscriptions/sync`) s'appuient dessus. Bictorys
+     n'est pas concerné (webhook, jamais relu).
 Le retour du navigateur n'active jamais rien (il peut être falsifié).
 """
 
@@ -93,15 +100,12 @@ def start_checkout(seller: SellerProfile, level: int) -> str:
             "online_payment_unavailable", "Le paiement en ligne n'est pas encore disponible."
         )
     now = timezone.now()
-    if provider == SASPAY and has_pending_payment(seller, now):
-        # DEC-166 : relit d'abord chez SasPay, pour qu'une session expirée ou payée entre-temps
-        # ne bloque pas le vendeur (appel réseau hors transaction).
-        reconcile_saspay(seller)
-    elif provider == MONEYFUSION and has_pending_payment(seller, now):
-        # DEC-166, même mécanisme que SasPay : relit d'abord chez MoneyFusion, pour qu'un
-        # paiement payé ou annulé entre-temps ne bloque pas le vendeur (appel réseau hors
-        # transaction).
-        reconcile_moneyfusion(seller)
+    if has_pending_payment(seller, now):
+        # DEC-166 : relit d'abord chez chaque prestataire configuré (pas seulement le
+        # prestataire actif — un paiement « en attente » laissé par un ancien prestataire,
+        # après un changement de PAYMENT_PROVIDER, doit pouvoir se clôturer ou s'activer, sinon
+        # il bloque indéfiniment le vendeur). Appel réseau hors transaction.
+        reconcile_pending_payments(seller)
     offer = quote(seller, plan, now)
     if offer.amount_due_xof <= 0:
         raise SubscriptionError("unknown_level", "Ce changement de niveau n'est pas possible.")
@@ -282,6 +286,21 @@ def reconcile_saspay(seller: SellerProfile | None = None) -> list[str]:
             )
         else:
             outcomes.append("pending")
+    return outcomes
+
+
+def reconcile_pending_payments(seller: SellerProfile | None = None) -> dict[str, list[str]]:
+    """Relit les paiements en attente de CHAQUE prestataire configuré (SasPay, MoneyFusion),
+    quel que soit le prestataire actif (``active_provider``) — incident du 14/12/2026 : après
+    un passage de ``PAYMENT_PROVIDER=saspay`` à ``moneyfusion``, un paiement SasPay encore en
+    attente n'était plus jamais relu et bloquait tout nouveau paiement (DEC-166). Bictorys n'est
+    pas concerné : il se clôture par webhook, jamais par relecture. Renvoie les résultats par
+    prestataire, pour un message clair (commande planifiée, synchronisation vendeur)."""
+    outcomes: dict[str, list[str]] = {}
+    if saspay.is_configured():
+        outcomes[SASPAY] = reconcile_saspay(seller)
+    if moneyfusion.is_configured():
+        outcomes[MONEYFUSION] = reconcile_moneyfusion(seller)
     return outcomes
 
 
