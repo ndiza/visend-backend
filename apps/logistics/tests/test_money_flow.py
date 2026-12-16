@@ -239,7 +239,7 @@ def test_dec51_outside_dakar_the_payment_includes_the_full_transport(
     assert Commission.objects.get(order=order).amount_xof == 3_000
 
 
-# --- Refus total (DEC-84, DEC-85)
+# --- Refus total : Access Digital Groupe paie tous les retours (DEC-173)
 
 
 def _refuse(client, order):
@@ -255,16 +255,15 @@ def _age_seller(seller, days):
     seller.refresh_from_db()
 
 
-def test_dec85_refusal_after_3_months_is_charged_and_carried_over(
+def test_dec173_refusal_outside_dakar_after_3_months_has_no_charge(
     admin_client, shipped, watch, seller, thies, seller_client
 ):
     _age_seller(seller, 120)
     refused = shipped([(watch, 1)], city=thies)
     assert _refuse(admin_client, refused).json()["status"] == "delivery_failed"
-    charge = SellerCharge.objects.get()
-    assert charge.amount_xof == 5_000  # 2 × 2 500 XOF
+    assert not SellerCharge.objects.exists()  # transport aller-retour à la charge d'ADG
 
-    # Prochaine commande payée : commission de 3 000 XOF entièrement retenue.
+    # Prochaine commande payée : commission entière, sans retenue.
     order = shipped([(watch, 1)], city=thies)
     _deliver(admin_client, order, [(watch, 1)])
     admin_client.post(
@@ -273,13 +272,13 @@ def test_dec85_refusal_after_3_months_is_charged_and_carried_over(
         format="json",
     )
     commission = Commission.objects.get(order=order)
-    assert (commission.deducted_xof, commission.net_xof, commission.status) == (3_000, 0, "paid")
+    assert (commission.deducted_xof, commission.net_xof, commission.status) == (0, 3_000, "due")
 
     summary = seller_client(seller).get("/api/v1/seller/commissions/summary").json()
-    assert summary["outstanding_charges_xof"] == 2_000  # le reste est reporté et affiché
+    assert summary["outstanding_charges_xof"] == 0
 
 
-def test_dec84_no_charge_during_the_first_3_months(admin_client, shipped, watch, seller, thies):
+def test_dec173_no_charge_during_the_first_3_months(admin_client, shipped, watch, seller, thies):
     _age_seller(seller, 30)
 
     _refuse(admin_client, shipped([(watch, 1)], city=thies))
@@ -287,12 +286,57 @@ def test_dec84_no_charge_during_the_first_3_months(admin_client, shipped, watch,
     assert not SellerCharge.objects.exists()
 
 
-def test_dec85_no_charge_in_dakar(admin_client, shipped, watch, seller):
+def test_dec173_no_charge_in_dakar(admin_client, shipped, watch, seller):
     _age_seller(seller, 120)
 
     _refuse(admin_client, shipped([(watch, 1)]))
 
     assert not SellerCharge.objects.exists()
+
+
+def test_dec173_refusal_then_new_attempt_then_delivered_gives_full_commission(
+    admin_client, shipped, watch, seller, thies
+):
+    """Refus total hors de Dakar, une relance repart sans jamais repasser par le dépôt, puis
+    le colis est finalement livré : commission normale, sans aucune retenue."""
+    _age_seller(seller, 120)
+    order = shipped([(watch, 1)], city=thies)
+
+    assert _refuse(admin_client, order).json()["status"] == "delivery_failed"
+    assert not SellerCharge.objects.exists()
+
+    admin_client.post(
+        f"{ORDERS}/{order.public_id}/transitions",
+        {"to_status": "shipping", "carrier_kind": "visend_courier"},
+        format="json",
+    )
+    _deliver(admin_client, order, [(watch, 1)])
+    admin_client.post(
+        f"{ORDERS}/{order.public_id}/mobile-payment",
+        {"wallet": "wave", "provider_reference": "WV-3", "amount_xof": 17_500},
+        format="json",
+    )
+
+    commission = Commission.objects.get(order=order)
+    assert (commission.deducted_xof, commission.net_xof, commission.status) == (0, 3_000, "due")
+    assert not SellerCharge.objects.exists()
+
+
+def test_dec173_refusal_then_back_to_the_depot_has_no_charge(
+    admin_client, shipped, watch, seller, thies
+):
+    """Refus total hors de Dakar, le colis revient au dépôt (échec de livraison, DEC-69) :
+    toujours aucune retenue sur le vendeur."""
+    _age_seller(seller, 120)
+    order = shipped([(watch, 1)], city=thies)
+
+    _refuse(admin_client, order)
+    admin_client.post(
+        f"{ORDERS}/{order.public_id}/transitions", {"to_status": "returned"}, format="json"
+    )
+
+    assert not SellerCharge.objects.exists()
+    assert _stock(watch) == 10
 
 
 def test_dec69_failed_then_returned_releases_the_stock(admin_client, shipped, watch):

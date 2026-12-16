@@ -7,8 +7,10 @@ Règles appliquées :
 - DEC-51, DEC-53, DEC-56, DEC-58 : hors de Dakar, paiement mobile des produits gardés + transport
   (dû en entier) ; sa réception déclenche le délai. Au lancement, l'admin confirme lui-même.
 - DEC-69 : un échec de livraison ne libère pas le stock (retour au dépôt : étape « Retournée »).
-- DEC-84, DEC-85 : refus total hors de Dakar → aller-retour (2 × tarif de la ville) dû par le
-  vendeur, sauf pendant les 3 mois qui suivent son inscription. Pas de retenue dans Dakar.
+- DEC-173 : un refus de colis (dans Dakar ou non) n'entraîne jamais de retenue sur le vendeur ;
+  le transport aller-retour et une éventuelle 2e course sont à la charge d'Access Digital
+  Groupe, pendant les 3 premiers mois comme après. Si le colis est finalement livré, la
+  commission du vendeur est normale.
 - DEC-91 : en cas de refus partiel, les produits refusés ne reviennent en stock qu'à leur retour
   au dépôt, confirmé par l'admin (confirm_refused_return), comme pour un échec de livraison.
 """
@@ -22,14 +24,12 @@ from django.utils import timezone
 from apps.catalog.models import Product
 from apps.commissions.models import SellerCharge
 from apps.commissions.services import create_commission
-from apps.core.working_time import add_months
 from apps.inventory.models import StockMovement
 from apps.logistics.models import CashRemittance, DeliveryAttempt, MobilePayment
 from apps.orders.models import Order
 from apps.orders.services import OrderError, transition
 
 S = Order.Status
-REFUSAL_GRACE_MONTHS = 3  # DEC-85
 
 
 def kept_total_xof(order: Order) -> int:
@@ -74,9 +74,10 @@ def record_delivery(
             )
             return transition(order, S.DELIVERED, actor=admin)
 
+        # DEC-173 : un refus (dans Dakar ou non) n'entraîne plus aucune retenue sur le vendeur ;
+        # le transport aller-retour et une éventuelle 2e course sont à la charge d'Access
+        # Digital Groupe, tout le temps.
         DeliveryAttempt.objects.create(order=order, outcome=outcome, note=note, recorded_by=admin)
-        if outcome == DeliveryAttempt.Outcome.REFUSED:
-            _charge_refusal(order)
         return transition(order, S.DELIVERY_FAILED, actor=admin)
 
 
@@ -111,7 +112,7 @@ def delivery_quote(order: Order, kept: dict[UUID, int]) -> dict:
     return {
         "products_xof": products,
         "transport_xof": order.transport_fee_xof,
-        # Refus total : le client ne paie rien (DEC-84, DEC-85 pour la suite).
+        # Refus total : le client ne paie rien (DEC-173 : aucune retenue pour le vendeur).
         "to_collect_xof": 0 if nothing_kept else products + order.transport_fee_xof,
         "commission_xof": sum(items[pid].unit_commission_xof * qty for pid, qty in kept.items()),
         "nothing_kept": nothing_kept,
@@ -158,19 +159,6 @@ def confirm_refused_return(order: Order, *, admin) -> Order:
         order.refused_returned_at = timezone.now()
         order.save(update_fields=["refused_returned_at", "updated_at"])
     return order
-
-
-def _charge_refusal(order: Order) -> None:
-    if order.is_dakar or order.transport_fee_xof == 0:
-        return  # DEC-85 : pas de retenue dans Dakar
-    free_until = add_months(order.seller.created_at, REFUSAL_GRACE_MONTHS)
-    if timezone.now() < free_until:
-        return  # DEC-84 : à la charge de VISEND pendant les 3 premiers mois
-    SellerCharge.objects.get_or_create(
-        order=order,
-        reason=SellerCharge.Reason.REFUSAL_TRANSPORT,
-        defaults={"seller": order.seller, "amount_xof": 2 * order.transport_fee_xof},
-    )
 
 
 def confirm_cash_remittance(order: Order, *, admin) -> Order:

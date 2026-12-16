@@ -66,7 +66,8 @@ class Commission(TimeStampedModel):
     )
     seller = models.ForeignKey(SellerProfile, on_delete=models.PROTECT, related_name="commissions")
     amount_xof = models.PositiveBigIntegerField()
-    # DEC-85 : part retenue pour rembourser une somme due par le vendeur (refus total).
+    # Part retenue pour rembourser une somme due par le vendeur (DEC-126 : produits rendus
+    # après paiement). Plus de retenue pour un refus de colis depuis DEC-173.
     deducted_xof = models.PositiveBigIntegerField(default=0)
     due_at = models.DateTimeField()
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.DUE)
@@ -119,12 +120,15 @@ class Commission(TimeStampedModel):
 
 
 class SellerCharge(TimeStampedModel):
-    """Somme due par un vendeur, retenue sur ses commissions suivantes (DEC-84, DEC-85).
+    """Somme due par un vendeur, retenue sur ses commissions suivantes.
 
     Le reste non encore retenu est reporté et affiché au vendeur (« montant restant dû »).
     """
 
     class Reason(models.TextChoices):
+        # Historique (DEC-84, DEC-85) : plus jamais créée depuis DEC-173 (Access Digital Groupe
+        # paie tous les retours, sans retenue sur le vendeur). Conservée pour les retenues
+        # existantes éventuelles, sans migration destructive.
         REFUSAL_TRANSPORT = "refusal_transport", "Transport aller-retour d'un refus total"
         # DEC-126 : commission déjà validée ou versée sur des produits rendus après paiement.
         CUSTOMER_RETURN = "customer_return", "Commission de produits rendus après paiement"

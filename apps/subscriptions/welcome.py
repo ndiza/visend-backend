@@ -74,9 +74,9 @@ def send_welcome_email(seller_id: int) -> bool:
         "passer vos commandes.",
         paragraphs=(
             "Vous vendez sans limite de commandes et sans frais par commande (hors abonnement "
-            "mensuel ; refus hors de Dakar : voir conditions). Nous stockons, livrons et "
-            "encaissons pour vous, et votre commission vous est versée 24 h ouvrées après "
-            "l'encaissement.",
+            "mensuel). Si un client refuse un colis, le retour est pris en charge par Access "
+            "Digital Groupe, sans frais pour vous. Nous stockons, livrons et encaissons pour "
+            "vous, et votre commission vous est versée 24 h ouvrées après l'encaissement.",
             "Vos formations sont aussi disponibles dès maintenant, dans « Mes formations ».",
         ),
         steps_title="Pour bien démarrer :",

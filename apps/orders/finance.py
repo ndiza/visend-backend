@@ -21,10 +21,11 @@ class MonthFinance:
     subscriptions_xof: int  # abonnements encaissés
     transport_xof: int  # transport encaissé hors de Dakar : reversé, pas un revenu VISEND
     margin_xof: int | None  # None si un prix d'achat manque : jamais de marge fausse
-    # DEC-109 : refus total hors de Dakar, aller-retour payé par VISEND (2 × tarif, DEC-85),
-    # compté le mois du refus, que le vendeur soit ou non dans ses 3 premiers mois.
+    # DEC-109, DEC-173 : refus total hors de Dakar, aller-retour payé par Access Digital
+    # Groupe (2 × tarif), compté le mois du refus, toujours (plus de distinction 3 premiers
+    # mois / après depuis DEC-173).
     return_costs_xof: int = 0
-    # DEC-109 : retenues prises sur les commissions créées dans le mois (DEC-85).
+    # DEC-109 : retenues prises sur les commissions créées dans le mois (DEC-126).
     deductions_recovered_xof: int = 0
     missing_purchase_price: list[str] = field(default_factory=list)
 

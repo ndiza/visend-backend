@@ -170,7 +170,7 @@ def _names(client):
     return [p["name"] for p in client.get("/api/v1/admin/indicators").json()["low_stock"]]
 
 
-def test_dec109_return_costs_and_recovered_deductions_are_separate_lines(
+def test_dec173_return_costs_are_shown_but_never_recovered_on_commissions(
     admin_client, shipped, priced, thies, seller
 ):
     from datetime import timedelta
@@ -180,7 +180,8 @@ def test_dec109_return_costs_and_recovered_deductions_are_separate_lines(
     from apps.accounts.models import SellerProfile
 
     watch, _ = priced
-    # Vendeur inscrit il y a plus de 3 mois : le refus lui est retenu (DEC-84, DEC-85).
+    # Vendeur inscrit il y a plus de 3 mois : depuis DEC-173, aucune retenue n'est faite
+    # au vendeur, que ce soit pendant les 3 premiers mois ou après.
     SellerProfile.objects.filter(pk=seller.pk).update(
         created_at=timezone.now() - timedelta(days=120)
     )
@@ -189,6 +190,7 @@ def test_dec109_return_costs_and_recovered_deductions_are_separate_lines(
         f"{ORDERS}/{refused.public_id}/delivery", {"outcome": "refused"}, format="json"
     )
     month = _month(admin_client)
+    # Le coût du transport aller-retour est visible comme coût d'Access Digital Groupe.
     assert (month["return_costs_xof"], month["deductions_recovered_xof"]) == (5_000, 0)
 
     paid = shipped([(watch, 1)], city=thies)
@@ -200,6 +202,6 @@ def test_dec109_return_costs_and_recovered_deductions_are_separate_lines(
     )
 
     month = _month(admin_client)
-    # Commission de 3 000 entièrement retenue sur les 5 000 dus.
-    assert (month["return_costs_xof"], month["deductions_recovered_xof"]) == (5_000, 3_000)
+    # Pas de retenue : la commission suivante est entière, rien à récupérer.
+    assert (month["return_costs_xof"], month["deductions_recovered_xof"]) == (5_000, 0)
     assert month["margin_xof"] == 15_000 - 8_000 - 3_000  # la marge ne change pas (DEC-106)

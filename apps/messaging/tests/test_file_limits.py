@@ -8,7 +8,7 @@ Les réglages sont toujours lus (`settings.MESSAGE_*`), jamais une valeur écrit
 quand ils changeront, ces tests resteront valides.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -128,7 +128,9 @@ def test_L4_B_14_daily_volume_limit_is_enforced(subscribed, settings):
 def test_L4_B_15_counter_resets_at_midnight_utc(subscribed, seller_client, settings, monkeypatch):
     client = seller_client(subscribed)
     daily_limit = settings.MESSAGE_MAX_FILES_PER_DAY
-    end_of_day = datetime(2026, 12, 13, 23, 59, 59, tzinfo=UTC)
+    # Date du jour réel : l'abonnement de la fixture commence aujourd'hui (une date figée
+    # dans le passé le placerait avant le début de l'abonnement).
+    end_of_day = datetime.combine(datetime.now(UTC).date(), time(23, 59, 59), tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: end_of_day)
 
     sent = 0
@@ -138,7 +140,7 @@ def test_L4_B_15_counter_resets_at_midnight_utc(subscribed, seller_client, setti
         assert client.post(SELLER, {"files": files}, format="multipart").status_code == 201
         sent += batch
 
-    next_day = datetime(2026, 12, 14, 0, 0, 1, tzinfo=UTC)
+    next_day = end_of_day + timedelta(seconds=2)
     monkeypatch.setattr(timezone, "now", lambda: next_day)
     from apps.messaging.selectors import daily_usage
 
