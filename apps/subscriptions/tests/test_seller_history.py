@@ -46,6 +46,58 @@ def test_the_seller_sees_only_their_own_history(make_seller, subscribe, seller_c
 
 
 @pytest.mark.django_db
+def test_dec178_a_receipt_shows_the_fee_and_total_when_recorded(
+    approved_seller, subscribe, seller_client
+):
+    """DEC-178 : un paiement MoneyFusion avec frais enregistrés affiche prix, frais et total ;
+    un paiement sans frais (SasPay/Bictorys, ou MoneyFusion créé avant ce changement) retombe
+    sur ``fee_xof = 0`` et ``total_xof = amount_xof`` (jamais un champ manquant)."""
+    now = timezone.now()
+    # Un seul abonnement « actif » à la fois (contrainte) : le premier est déjà terminé.
+    sub = subscribe(
+        approved_seller,
+        1,
+        starts_at=now - timedelta(days=60),
+        ends_at=now - timedelta(days=30),
+        status="expired",
+    )
+    SubscriptionPayment.objects.create(
+        subscription=sub,
+        provider="moneyfusion",
+        provider_reference="token-with-fee",
+        amount_xof=9_900,
+        fee_xof=307,
+        total_xof=10_207,
+        status="succeeded",
+        paid_at=timezone.now(),
+    )
+    legacy = subscribe(approved_seller, 2)
+    SubscriptionPayment.objects.create(
+        subscription=legacy,
+        provider="moneyfusion",
+        provider_reference="token-no-fee",
+        amount_xof=14_900,
+        status="succeeded",
+        paid_at=timezone.now(),
+    )
+
+    body = seller_client(approved_seller).get(URL).json()
+
+    with_fee = next(r for r in body if r["level"] == 1)["payments"][0]
+    assert (with_fee["amount_xof"], with_fee["fee_xof"], with_fee["total_xof"]) == (
+        9_900,
+        307,
+        10_207,
+    )
+    without_fee = next(r for r in body if r["level"] == 2)["payments"][0]
+    assert (without_fee["amount_xof"], without_fee["fee_xof"], without_fee["total_xof"]) == (
+        14_900,
+        0,
+        14_900,
+    )
+
+
+@pytest.mark.django_db
 def test_history_is_for_sellers_only(admin_user):
     assert APIClient().get(URL).status_code == 403
     client = APIClient()

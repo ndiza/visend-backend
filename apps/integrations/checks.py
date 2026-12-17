@@ -1,7 +1,7 @@
 """Contrôles de mise en production des prestataires (`manage.py check --deploy`)."""
 
 from django.conf import settings
-from django.core.checks import Tags, Warning, register
+from django.core.checks import Error, Tags, Warning, register
 
 
 @register(Tags.security, deploy=True)
@@ -25,3 +25,21 @@ def email_provider_check(app_configs, **kwargs):
             )
         )
     return problems
+
+
+@register(Tags.security, deploy=True)
+def moneyfusion_fee_rate_check(app_configs, **kwargs):
+    """DEC-178 : un taux hors de 0..2000 points de base (0 à 20 %) est presque certainement
+    une faute de réglage (ex. un pourcentage entré au lieu de points de base) ; jamais
+    appliqué en silence (``apps.integrations.moneyfusion.total_with_fee_xof``), bloqué dès le
+    démarrage à la place."""
+    rate = settings.MONEYFUSION_FEE_BASIS_POINTS
+    if 0 <= rate <= 2_000:
+        return []
+    return [
+        Error(
+            "MONEYFUSION_FEE_BASIS_POINTS doit être entre 0 et 2000 (0 à 20 %) ; valeur "
+            f"actuelle : {rate}.",
+            id="visend.E001",
+        )
+    ]

@@ -35,6 +35,22 @@ def _activate(admin, seller, **overrides):
     return admin.post(_url(seller), body, format="json")
 
 
+def test_dec178_admin_options_never_show_a_payment_fee_even_with_moneyfusion_active(
+    admin, approved_seller, settings
+):
+    """DEC-178 : l'activation manuelle par l'admin n'a jamais de frais, même quand MoneyFusion
+    est le prestataire actif pour les vendeurs."""
+    settings.PAYMENT_PROVIDER = "moneyfusion"
+    settings.MONEYFUSION_API_URL = "https://pay.moneyfusion.net/api/v1/marchand-test/money"
+
+    body = admin.get(_url(approved_seller)).json()
+
+    assert body["options"]
+    for row in body["options"]:
+        assert row["payment_fee_xof"] == 0
+        assert row["total_to_pay_xof"] == row["amount_due_xof"]
+
+
 def test_activating_from_today_opens_the_catalogue_and_logs_everything(
     admin, admin_user, approved_seller
 ):
@@ -144,8 +160,41 @@ def test_history_and_plans_are_listed(admin, approved_seller):
     plans = admin.get("/api/v1/admin/plans").json()
 
     assert body["current"]["level"] == 2
-    assert body["history"][0]["payments"][0]["reference"] == "WV-ABO-1"
+    payment = body["history"][0]["payments"][0]
+    assert payment["reference"] == "WV-ABO-1"
+    # DEC-178 : jamais de frais pour une activation manuelle (``fee_xof`` = 0).
+    assert (payment["fee_xof"], payment["total_xof"]) == (0, payment["amount_xof"])
     assert [p["level"] for p in plans] == [1, 2, 3, 4]
+
+
+def test_dec178_admin_history_shows_moneyfusion_fees_when_recorded(admin, approved_seller):
+    sub = Subscription.objects.create(
+        seller=approved_seller,
+        plan_id=1,
+        price_xof=9_900,
+        status=Subscription.Status.ACTIVE,
+        starts_at=timezone.now(),
+        ends_at=add_months(timezone.now(), 1),
+    )
+    SubscriptionPayment.objects.create(
+        subscription=sub,
+        provider="moneyfusion",
+        provider_reference="token-fee",
+        amount_xof=9_900,
+        fee_xof=307,
+        total_xof=10_207,
+        status="succeeded",
+        paid_at=timezone.now(),
+    )
+
+    body = admin.get(_url(approved_seller)).json()
+
+    payment = body["history"][0]["payments"][0]
+    assert (payment["amount_xof"], payment["fee_xof"], payment["total_xof"]) == (
+        9_900,
+        307,
+        10_207,
+    )
 
 
 def test_a_seller_cannot_activate_a_subscription(approved_seller, seller_client):

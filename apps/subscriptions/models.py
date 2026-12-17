@@ -132,9 +132,11 @@ class SubscriptionPayment(TimeStampedModel):
             models.CheckConstraint(
                 condition=Q(amount_xof__gt=0), name="subscription_payment_positive"
             ),
-            # DEC-178 : quand un total est enregistré, il doit être le montant dû + les frais.
+            # DEC-178 (relecture) : les deux sont nuls ensemble (aucun frais : SasPay,
+            # Bictorys, l'admin, ou un paiement MoneyFusion créé avant ce changement), ou tous
+            # les deux renseignés et cohérents (jamais l'un sans l'autre).
             models.CheckConstraint(
-                condition=Q(total_xof__isnull=True)
+                condition=Q(fee_xof__isnull=True, total_xof__isnull=True)
                 | Q(fee_xof__isnull=False, total_xof=F("amount_xof") + F("fee_xof")),
                 name="subscription_payment_total_consistent",
             ),

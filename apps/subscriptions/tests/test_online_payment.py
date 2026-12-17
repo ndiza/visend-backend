@@ -74,6 +74,8 @@ def test_dec124_pay_online_then_the_webhook_activates_one_month(
     assert online["amount_xof"] == 14_900
     payment = SubscriptionPayment.objects.get()
     assert payment.status == "pending"
+    # DEC-178 : Bictorys n'a jamais de frais dans le code.
+    assert (payment.fee_xof, payment.total_xof) == (None, None)
     assert catalog_access_for(approved_seller).subscription_state == "none"  # pas encore payé
 
     assert _notify(_paid(payment.provider_reference)).status_code == 200

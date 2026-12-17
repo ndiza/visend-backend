@@ -192,7 +192,9 @@ MONEYFUSION_API_URL = os.environ.get("MONEYFUSION_API_URL", "")
 # DEC-178 : frais MoneyFusion ajoutés au moment du paiement (le réglage dans le compte
 # MoneyFusion seul n'a pas suffi : Access Digital Groupe n'a reçu que 9 603 F sur 9 900 F le
 # 14/12/2026). Points de base (1/100 de %), un entier — jamais de flottant — réglable sans
-# changer le code. 300 = 3 %, observé avec Wave le 14/12/2026.
+# changer le code. 300 = 3 %, observé avec Wave le 14/12/2026. Doit rester entre 0 et 2000
+# (0 à 20 %) : hors plage, `manage.py check --deploy` échoue (visend.E001, voir
+# apps/integrations/checks.py) plutôt que d'appliquer silencieusement un mauvais taux.
 MONEYFUSION_FEE_BASIS_POINTS = int(os.environ.get("MONEYFUSION_FEE_BASIS_POINTS", "300"))
 
 # DEC-116 : e-mails (confirmation d'adresse, mot de passe oublié). DEC-128 : prestataire branché

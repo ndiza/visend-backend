@@ -72,21 +72,32 @@ def parse_amount_xof(value) -> int | None:
     return None
 
 
+FEE_BASIS_POINTS_MIN = 0
+FEE_BASIS_POINTS_MAX = 2_000  # 20 % : au-delà, presque certainement une faute de réglage
+
+
 def fee_basis_points() -> int:
     """Taux de frais MoneyFusion, en points de base (1/100 de %), réglable sans changer le
-    code (DEC-178, ``MONEYFUSION_FEE_BASIS_POINTS``)."""
+    code (DEC-178, ``MONEYFUSION_FEE_BASIS_POINTS``). Toujours dans 0..2000 (0 à 20 %) : hors
+    plage, le contrôle système ``visend.E001`` (``apps.integrations.checks``) bloque le
+    démarrage — jamais vérifié ici en silence."""
     return int(settings.MONEYFUSION_FEE_BASIS_POINTS)
 
 
 def total_with_fee_xof(amount_due_xof: int) -> int:
     """Total à envoyer à MoneyFusion pour qu'Access Digital Groupe reçoive bien
     ``amount_due_xof`` (DEC-178) : total = montant dû ÷ (1 − taux), arrondi au franc
-    supérieur. Division entière uniquement, jamais de flottant. Taux à 0 (ou mal réglé,
-    ≥ 100 %) : total = montant dû, sans frais."""
+    supérieur. Division entière uniquement, jamais de flottant. Taux à 0 : total = montant dû,
+    sans cas particulier (la formule le donne déjà). Hors de 0..2000, ``visend.E001`` empêche
+    normalement d'arriver ici ; si c'est quand même le cas (réglage changé sans redémarrage),
+    échec explicite plutôt qu'un repli silencieux sur un montant inventé."""
     amount_due_xof = int(amount_due_xof)
     basis_points = fee_basis_points()
-    if basis_points <= 0 or basis_points >= 10_000:
-        return amount_due_xof
+    if not FEE_BASIS_POINTS_MIN <= basis_points <= FEE_BASIS_POINTS_MAX:
+        raise ValueError(
+            "MONEYFUSION_FEE_BASIS_POINTS hors plage (0 à 2000) : "
+            f"{basis_points}. Voir le contrôle système visend.E001."
+        )
     numerator = amount_due_xof * 10_000
     denominator = 10_000 - basis_points
     return -(-numerator // denominator)  # division entière, arrondie au franc supérieur

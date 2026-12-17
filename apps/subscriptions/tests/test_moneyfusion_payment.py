@@ -143,9 +143,21 @@ def test_dec178_a_zero_rate_means_no_fee(settings):
     assert moneyfusion.fee_xof(9_900) == 0
 
 
-def test_dec178_a_rate_of_100_percent_or_more_is_never_applied(settings):
-    settings.MONEYFUSION_FEE_BASIS_POINTS = 10_000  # mal réglé : jamais appliqué tel quel
-    assert moneyfusion.total_with_fee_xof(9_900) == 9_900
+def test_dec178_the_max_allowed_rate_of_2000_still_works(settings):
+    settings.MONEYFUSION_FEE_BASIS_POINTS = 2_000  # 20 %, borne haute autorisée
+    assert moneyfusion.total_with_fee_xof(8_000) == 10_000
+
+
+@pytest.mark.parametrize("rate", [-1, 2_001, 10_000])
+def test_dec178_a_rate_outside_0_2000_is_never_applied_silently(settings, rate):
+    """Relecture : un taux mal réglé (ex. un pourcentage entré au lieu de points de base,
+    ou 10 000 pour « 100 % ») ne doit jamais retomber en silence sur un montant sans frais —
+    échec explicite (le contrôle système ``visend.E001`` est censé bloquer le démarrage avant
+    d'en arriver là, voir ``test_moneyfusion_fee_check.py``)."""
+    settings.MONEYFUSION_FEE_BASIS_POINTS = rate
+
+    with pytest.raises(ValueError, match="MONEYFUSION_FEE_BASIS_POINTS"):
+        moneyfusion.total_with_fee_xof(9_900)
 
 
 # --- Parcours complet
@@ -236,11 +248,17 @@ def test_dec178_a_legacy_payment_without_a_recorded_total_keeps_the_old_control(
 
 @pytest.mark.django_db
 def test_dec178_the_merchant_amount_plus_fee_equal_to_the_sent_total_is_activated(
-    approved_seller, seller_client, gateway
+    approved_seller, seller_client, gateway, admin_user
 ):
     """Depuis DEC-178, le total envoyé à MoneyFusion couvre les frais : si MoneyFusion en
     retient malgré tout sur ce qu'il reverse, c'est au total envoyé qu'il faut comparer
-    Montant + frais (pas au seul montant dû)."""
+    Montant + frais (pas au seul montant dû). I2 : le marchand reçoit alors quand même moins
+    que le montant dû — accepté, mais journalisé et signalé à l'admin (le taux réglé est
+    probablement trop bas)."""
+    from django.core import mail
+
+    admin_user.email = "admin@example.com"
+    admin_user.save()
     seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
     payment = SubscriptionPayment.objects.get()
     amount = payment.amount_xof - 50  # sous le montant dû
@@ -254,8 +272,20 @@ def test_dec178_the_merchant_amount_plus_fee_equal_to_the_sent_total_is_activate
 
     APIClient().post(WEBHOOK, _event(), format="json")
 
-    assert SubscriptionPayment.objects.get().status == "succeeded"
+    payment.refresh_from_db()
+    assert payment.status == "succeeded"
     assert catalog_access_for(approved_seller).subscription_state == "active"
+    event = AuditEvent.objects.get(action="subscription.moneyfusion_fee_rate_too_low")
+    assert event.after == {
+        "amount_due_xof": payment.amount_xof,
+        "amount_received_xof": amount,
+        "fee_xof": fees,
+        "total_xof": payment.total_xof,
+    }
+    admin_mail = next(m for m in mail.outbox if m.to == ["admin@example.com"])
+    assert "MONEYFUSION_FEE_BASIS_POINTS" in admin_mail.body
+    assert str(amount) in admin_mail.body
+    assert str(payment.amount_xof) in admin_mail.body
 
 
 @pytest.mark.django_db
@@ -426,6 +456,45 @@ def test_dec169_an_upgrade_through_moneyfusion_charges_the_prorata(
     # DEC-178 : les frais s'appliquent aussi à une montée au prorata, sur cette différence.
     assert gateway["created"][0]["amount_xof"] == moneyfusion.total_with_fee_xof(payment.amount_xof)
     assert payment.fee_xof == gateway["created"][0]["amount_xof"] - payment.amount_xof
+
+
+@pytest.mark.django_db
+def test_dec178_the_manual_review_email_shows_what_was_actually_paid_fee_included(
+    approved_seller, admin_user
+):
+    """DEC-178 : l'e-mail « Paiement à régulariser » (I1) affiche le total réellement payé
+    (montant dû + frais), pas seulement le montant dû — sinon l'admin sous-estime ce qu'il y a
+    à rembourser."""
+    from django.core import mail
+
+    from apps.subscriptions import online
+    from apps.subscriptions.models import Subscription, SubscriptionPlan
+
+    approved_seller.user.email = "awa@example.com"
+    approved_seller.user.save()
+    admin_user.email = "admin@example.com"
+    admin_user.save()
+    plan = SubscriptionPlan.objects.get(level=1)
+    subscription = Subscription.objects.create(
+        seller=approved_seller, plan=plan, price_xof=9_900, status=Subscription.Status.PENDING
+    )
+    payment = SubscriptionPayment.objects.create(
+        subscription=subscription,
+        provider=online.MONEYFUSION,
+        provider_reference="ref-dec178",
+        amount_xof=9_900,
+        fee_xof=307,
+        total_xof=10_207,
+    )
+
+    online._notify_payment_needs_manual_review(
+        approved_seller, payment, subscription, "exemple de test"
+    )
+
+    admin_mail = next(m for m in mail.outbox if m.to == ["admin@example.com"])
+    assert "10207" in admin_mail.body.replace(" ", "").replace(" ", "")
+    assert "307" in admin_mail.body
+    assert "frais de paiement" in admin_mail.body.lower()
 
 
 @pytest.mark.django_db

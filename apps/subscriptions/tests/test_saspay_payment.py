@@ -106,6 +106,8 @@ def test_dec133_pay_with_saspay_then_the_signed_webhook_activates(
     assert gateway["created"][0]["return_url"].endswith("/app/abonnement?paiement=ok")
     payment = SubscriptionPayment.objects.get()
     assert (payment.provider, payment.provider_reference) == ("saspay", "sess-1")
+    # DEC-178 : seul MoneyFusion a des frais dans le code (SasPay : réglé côté compte, DEC-171).
+    assert (payment.fee_xof, payment.total_xof) == (None, None)
 
     gateway["sessions"]["sess-1"] = {"status": "PAID", "transaction_status": "SUCCESS"}
     assert _signed(_event()).status_code == 200

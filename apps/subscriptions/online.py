@@ -143,11 +143,12 @@ def start_checkout(seller: SellerProfile, level: int) -> str:
         )
         # DEC-178 : MoneyFusion seul facture des frais, ajoutés au montant dû (le total est ce
         # qui lui est envoyé) ; SasPay/Bictorys n'en ont pas dans le code (DEC-171 : réglé côté
-        # compte MoneyFusion, pas ici, pour SasPay).
+        # compte MoneyFusion, pas ici, pour SasPay). ``fee_quote_for`` est aussi ce que l'API de
+        # devis affiche au vendeur (``SellerSubscriptionOptionsView``) : l'affiché et
+        # l'encaissé passent par le même calcul, jamais deux formules qui pourraient diverger.
         total_xof = fee_xof_value = None
         if provider == MONEYFUSION:
-            total_xof = moneyfusion.total_with_fee_xof(offer.amount_due_xof)
-            fee_xof_value = total_xof - offer.amount_due_xof
+            fee_xof_value, total_xof = fee_quote_for(offer.amount_due_xof)
         payment = SubscriptionPayment.objects.create(
             subscription=subscription,
             provider=provider,
@@ -360,7 +361,10 @@ def _notify_payment_needs_manual_review(
     Un échec d'envoi ne bloque jamais l'activation déjà décidée : seulement journalisé."""
     from django.contrib.auth import get_user_model
 
-    amount = payment.amount_xof
+    # DEC-178 : ce que le vendeur a réellement payé (montant dû + frais s'il y en a eu), pas
+    # seulement le montant dû — sinon l'admin sous-estime ce qu'il y a à rembourser.
+    amount = payment.total_xof if payment.total_xof is not None else payment.amount_xof
+    fee_detail = f" (dont {payment.fee_xof} F CFA de frais de paiement)" if payment.fee_xof else ""
     admins = get_user_model().objects.filter(role="admin", is_active=True).exclude(email="")
     for admin in admins:
         sent = send_action_email(
@@ -368,9 +372,9 @@ def _notify_payment_needs_manual_review(
             subject=f"Paiement à régulariser : {seller.full_name}",
             greeting="Bonjour,",
             intro=(
-                f"Un paiement de {amount} F CFA a été encaissé pour {seller.full_name} "
-                f"(référence {payment.provider_reference}) mais n'a pas pu être activé : "
-                f"{reason}."
+                f"Un paiement de {amount} F CFA{fee_detail} a été encaissé pour "
+                f"{seller.full_name} (référence {payment.provider_reference}) mais n'a pas pu "
+                f"être activé : {reason}."
             ),
             action_label="Ouvrir la fiche du vendeur",
             link=f"{settings.FRONTEND_URL}/admin/vendeurs/{seller.public_id}",
@@ -398,6 +402,48 @@ def _notify_payment_needs_manual_review(
         )
         if not sent:
             record(None, "subscription.manual_review_alert_failed", seller, after={"to": "seller"})
+
+
+def _notify_fee_rate_too_low(
+    *,
+    seller: SellerProfile,
+    amount_due_xof: int,
+    amount_received_xof: int,
+    fee_xof: int,
+    total_xof: int,
+) -> None:
+    """I2 : le vendeur a bien payé le total envoyé à MoneyFusion (montant dû + frais), mais
+    MoneyFusion retient quand même des frais sur ce qu'il reverse au marchand — Access Digital
+    Groupe reçoit moins que le montant dû. Le paiement est activé malgré tout (l'argent du
+    vendeur a couvert ce qui lui a été demandé) ; chaque admin actif est prévenu d'ajuster
+    ``MONEYFUSION_FEE_BASIS_POINTS``. Un échec d'envoi est seulement journalisé (jamais
+    bloquant : l'activation est déjà décidée)."""
+    from django.contrib.auth import get_user_model
+
+    admins = get_user_model().objects.filter(role="admin", is_active=True).exclude(email="")
+    for admin in admins:
+        sent = send_action_email(
+            to=admin.email,
+            subject="Taux de frais MoneyFusion à ajuster",
+            greeting="Bonjour,",
+            intro=(
+                f"Pour {seller.full_name}, Access Digital Groupe a reçu {amount_received_xof} "
+                f"F CFA au lieu du montant dû ({amount_due_xof} F CFA), malgré le total envoyé "
+                f"à MoneyFusion ({total_xof} F CFA, frais retenus par MoneyFusion : {fee_xof} "
+                "F CFA). Le taux de frais MoneyFusion réglé semble trop bas, augmentez "
+                "MONEYFUSION_FEE_BASIS_POINTS."
+            ),
+            action_label="Ouvrir la fiche du vendeur",
+            link=f"{settings.FRONTEND_URL}/admin/vendeurs/{seller.public_id}",
+            outro="Le paiement a déjà été activé ; seul le réglage des frais est à ajuster.",
+        )
+        if not sent:
+            record(
+                None,
+                "subscription.fee_rate_alert_failed",
+                seller,
+                after={"to": "admin", "admin_id": admin.pk},
+            )
 
 
 def handle_moneyfusion_webhook(payload: dict) -> str:
@@ -453,6 +499,11 @@ def _reconcile_moneyfusion_reference(reference: str) -> str:
         return "unreachable"
     status = state["status"]
     if status == "paid":
+        # I2 : si le marchand reçoit quand même moins que le montant dû (branche
+        # ``total envoyé`` ci-dessous), ``matches`` renseigne ces détails pour que l'admin soit
+        # prévenu après l'activation — jamais à l'intérieur de la transaction (un échec d'envoi
+        # ne doit jamais remettre en cause l'activation déjà décidée).
+        underpaid: dict = {}
 
         def matches(payment):  # anti-fraude : montant recontrôlé, jamais celui de l'avis
             # DEC-178 : le total (montant dû + frais) est maintenant envoyé à MoneyFusion, qui
@@ -464,13 +515,42 @@ def _reconcile_moneyfusion_reference(reference: str) -> str:
                 return False
             if amount >= payment.amount_xof:
                 return True
-            if payment.total_xof is not None:
-                return fees is not None and fees >= 0 and amount + fees == payment.total_xof
+            if payment.total_xof is not None and fees is not None and fees >= 0:
+                if amount + fees != payment.total_xof:
+                    return False
+                # I2 : le vendeur a bien réglé le total envoyé (montant dû + frais), mais
+                # MoneyFusion retient quand même des frais sur ce qu'il reverse au marchand —
+                # Access Digital Groupe reçoit moins que le montant dû. Accepté (l'argent du
+                # vendeur a couvert ce qui lui a été demandé) ; le taux réglé
+                # (MONEYFUSION_FEE_BASIS_POINTS) est probablement trop bas pour ce moyen de
+                # paiement, journalisé et signalé à l'admin pour qu'il l'ajuste.
+                underpaid.update(
+                    seller=payment.subscription.seller,
+                    amount_due_xof=payment.amount_xof,
+                    amount_received_xof=amount,
+                    fee_xof=fees,
+                    total_xof=payment.total_xof,
+                )
+                record(
+                    None,
+                    "subscription.moneyfusion_fee_rate_too_low",
+                    payment.subscription.seller,
+                    after={
+                        "amount_due_xof": payment.amount_xof,
+                        "amount_received_xof": amount,
+                        "fee_xof": fees,
+                        "total_xof": payment.total_xof,
+                    },
+                )
+                return True
             # Comportement d'avant DEC-178 (paiement MoneyFusion créé avant ce changement, sans
             # total enregistré) : le prix seul était envoyé, les frais étaient retenus dessus.
             return fees is not None and fees >= 0 and amount + fees == payment.amount_xof
 
-        return _activate(reference, provider=MONEYFUSION, method=state["method"], check=matches)
+        outcome = _activate(reference, provider=MONEYFUSION, method=state["method"], check=matches)
+        if underpaid and outcome == "activated":
+            _notify_fee_rate_too_low(**underpaid)
+        return outcome
     # Aucune clôture automatique : la documentation ne dit pas si `failure` ou `no paid`
     # (« pas encore payé » ?) sont définitifs. Leçon SasPay (12/12/2026) : clôturer un paiement
     # que le client peut encore régler prend l'argent sans rien activer. Rester « en attente »

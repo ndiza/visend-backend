@@ -94,6 +94,32 @@ def test_the_options_endpoint_shows_the_prorated_upgrade_amount(
             assert row["amount_due_xof"] == prices[row["level"]]
 
 
+@pytest.mark.django_db
+def test_dec178_options_show_the_moneyfusion_fee_but_not_other_providers(
+    approved_seller, subscribe, seller_client, settings
+):
+    """DEC-178 : ``payment_fee_xof``/``total_to_pay_xof`` reflètent le prestataire actif —
+    seul MoneyFusion facture des frais ; les autres (SasPay, Bictorys) à 0, total = montant dû."""
+    from apps.integrations import moneyfusion
+
+    subscribe(approved_seller, 2)
+
+    settings.PAYMENT_PROVIDER = "bictorys"
+    rows = seller_client(approved_seller).get(OPTIONS).json()
+    assert rows
+    assert all(r["payment_fee_xof"] == 0 for r in rows)
+    assert all(r["total_to_pay_xof"] == r["amount_due_xof"] for r in rows)
+
+    settings.PAYMENT_PROVIDER = "moneyfusion"
+    settings.MONEYFUSION_API_URL = "https://pay.moneyfusion.net/api/v1/marchand-test/money"
+    rows = seller_client(approved_seller).get(OPTIONS).json()
+    for row in rows:
+        expected_total = moneyfusion.total_with_fee_xof(row["amount_due_xof"])
+        assert row["total_to_pay_xof"] == expected_total
+        assert row["payment_fee_xof"] == expected_total - row["amount_due_xof"]
+        assert row["payment_fee_xof"] > 0
+
+
 # --- Paiement en ligne : montée immédiate au prorata, descente différée -----------------------
 
 
