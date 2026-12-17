@@ -127,6 +127,27 @@ def test_dec169_amounts_are_parsed_defensively_never_as_floats(value, expected):
     assert moneyfusion.parse_amount_xof(value) == expected
 
 
+# --- DEC-178 : frais MoneyFusion ajoutés au moment du paiement
+
+
+def test_dec178_the_fee_is_added_and_rounded_up_to_the_next_franc(settings):
+    """Exemple confirmé (DEC-178) : 9 900 F → total 10 207 F, frais 307 F."""
+    settings.MONEYFUSION_FEE_BASIS_POINTS = 300
+    assert moneyfusion.total_with_fee_xof(9_900) == 10_207
+    assert moneyfusion.fee_xof(9_900) == 307
+
+
+def test_dec178_a_zero_rate_means_no_fee(settings):
+    settings.MONEYFUSION_FEE_BASIS_POINTS = 0
+    assert moneyfusion.total_with_fee_xof(9_900) == 9_900
+    assert moneyfusion.fee_xof(9_900) == 0
+
+
+def test_dec178_a_rate_of_100_percent_or_more_is_never_applied(settings):
+    settings.MONEYFUSION_FEE_BASIS_POINTS = 10_000  # mal réglé : jamais appliqué tel quel
+    assert moneyfusion.total_with_fee_xof(9_900) == 9_900
+
+
 # --- Parcours complet
 
 
@@ -138,10 +159,14 @@ def test_dec169_pay_with_moneyfusion_then_the_notice_rereads_and_activates(
 
     assert response.status_code == 201
     assert response.json()["checkout_url"] == "https://pay.moneyfusion.net/token-1"
-    assert gateway["created"][0]["amount_xof"] == 14_900
+    # DEC-178 : le total (montant dû + frais) est envoyé à MoneyFusion, pas le montant dû seul.
+    assert gateway["created"][0]["amount_xof"] == moneyfusion.total_with_fee_xof(14_900)
     assert gateway["created"][0]["return_url"].endswith("/app/abonnement?paiement=ok")
     payment = SubscriptionPayment.objects.get()
     assert (payment.provider, payment.provider_reference) == ("moneyfusion", "token-1")
+    assert payment.amount_xof == 14_900  # montant dû, inchangé : sert à la période et au contrôle
+    assert payment.total_xof == moneyfusion.total_with_fee_xof(14_900)
+    assert payment.fee_xof == payment.total_xof - payment.amount_xof
 
     gateway["tokens"]["token-1"] = {"status": "paid", "amount": 14_900, "method": "wave"}
     response = APIClient().post(WEBHOOK, _event(), format="json")
@@ -183,13 +208,19 @@ def test_dec169_a_different_amount_on_reread_is_never_activated(
 
 
 @pytest.mark.django_db
-def test_dec169_amount_plus_fees_equal_to_the_price_is_activated(
+def test_dec178_a_legacy_payment_without_a_recorded_total_keeps_the_old_control(
     approved_seller, seller_client, gateway
 ):
-    """Cas réel du 14/12/2026 : Wave débite 9 900, MoneyFusion renvoie Montant 9 603 et
-    frais 297. Le payeur a réglé le prix complet : l'abonnement est activé."""
+    """DEC-178 : un paiement MoneyFusion créé avant ce changement (``total_xof`` jamais
+    renseigné) garde l'ancien contrôle. Cas réel du 14/12/2026 : Wave débite 9 900, MoneyFusion
+    renvoie Montant 9 603 et frais 297 — les frais étaient retenus sur le prix envoyé tel quel,
+    le payeur avait bien réglé le prix complet : l'abonnement est activé."""
     seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
-    price = SubscriptionPayment.objects.get().amount_xof
+    payment = SubscriptionPayment.objects.get()
+    price = payment.amount_xof
+    payment.total_xof = None
+    payment.fee_xof = None
+    payment.save(update_fields=["total_xof", "fee_xof"])
     gateway["tokens"]["token-1"] = {
         "status": "paid",
         "amount": price - 297,
@@ -201,6 +232,52 @@ def test_dec169_amount_plus_fees_equal_to_the_price_is_activated(
 
     assert SubscriptionPayment.objects.get().status == "succeeded"
     assert catalog_access_for(approved_seller).subscription_state == "active"
+
+
+@pytest.mark.django_db
+def test_dec178_the_merchant_amount_plus_fee_equal_to_the_sent_total_is_activated(
+    approved_seller, seller_client, gateway
+):
+    """Depuis DEC-178, le total envoyé à MoneyFusion couvre les frais : si MoneyFusion en
+    retient malgré tout sur ce qu'il reverse, c'est au total envoyé qu'il faut comparer
+    Montant + frais (pas au seul montant dû)."""
+    seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+    payment = SubscriptionPayment.objects.get()
+    amount = payment.amount_xof - 50  # sous le montant dû
+    fees = payment.total_xof - amount
+    gateway["tokens"]["token-1"] = {
+        "status": "paid",
+        "amount": amount,
+        "fees": fees,
+        "method": "wave",
+    }
+
+    APIClient().post(WEBHOOK, _event(), format="json")
+
+    assert SubscriptionPayment.objects.get().status == "succeeded"
+    assert catalog_access_for(approved_seller).subscription_state == "active"
+
+
+@pytest.mark.django_db
+def test_dec178_an_amount_that_does_not_reach_the_sent_total_is_refused(
+    approved_seller, seller_client, gateway
+):
+    """Montant 9 603 avec des frais qui ne couvrent que le montant dû (9 900), pas le total
+    envoyé (avec les frais DEC-178) : refusé (filet de sécurité existant)."""
+    seller_client(approved_seller).post(CHECKOUT, {"level": 2}, format="json")
+    payment = SubscriptionPayment.objects.get()
+    amount = payment.amount_xof - 297
+    gateway["tokens"]["token-1"] = {
+        "status": "paid",
+        "amount": amount,
+        "fees": 297,
+        "method": "wave",
+    }
+
+    APIClient().post(WEBHOOK, _event(), format="json")
+
+    assert SubscriptionPayment.objects.get().status == "pending"
+    assert catalog_access_for(approved_seller).subscription_state == "none"
 
 
 @pytest.mark.django_db
@@ -344,7 +421,11 @@ def test_dec169_an_upgrade_through_moneyfusion_charges_the_prorata(
 
     seller_client(approved_seller).post(CHECKOUT, {"level": 3}, format="json")
 
-    assert 0 < gateway["created"][0]["amount_xof"] < 5_000  # DEC-130 : différence au prorata
+    payment = SubscriptionPayment.objects.get()
+    assert 0 < payment.amount_xof < 5_000  # DEC-130 : différence au prorata, montant dû
+    # DEC-178 : les frais s'appliquent aussi à une montée au prorata, sur cette différence.
+    assert gateway["created"][0]["amount_xof"] == moneyfusion.total_with_fee_xof(payment.amount_xof)
+    assert payment.fee_xof == gateway["created"][0]["amount_xof"] - payment.amount_xof
 
 
 @pytest.mark.django_db

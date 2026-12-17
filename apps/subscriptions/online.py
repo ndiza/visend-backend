@@ -87,6 +87,16 @@ def is_available() -> bool:
     return bictorys.is_configured()
 
 
+def fee_quote_for(amount_due_xof: int) -> tuple[int, int]:
+    """(frais, total) pour payer ``amount_due_xof`` en ligne maintenant, avec le prestataire
+    actif (DEC-178). Seul MoneyFusion facture des frais ; 0 sinon, ou si le paiement en ligne
+    n'est pas disponible (aucun frais annoncé pour un moyen qui ne sera pas proposé)."""
+    if active_provider() == MONEYFUSION and moneyfusion.is_configured():
+        total = moneyfusion.total_with_fee_xof(amount_due_xof)
+        return total - amount_due_xof, total
+    return 0, int(amount_due_xof)
+
+
 def start_checkout(seller: SellerProfile, level: int) -> str:
     """Crée la demande de paiement d'un mois au niveau choisi ; renvoie le lien Bictorys."""
     if seller.status == SellerProfile.Status.SUSPENDED:
@@ -131,17 +141,29 @@ def start_checkout(seller: SellerProfile, level: int) -> str:
             quoted_kind=offer.kind,
             quoted_current_level=offer.current_level,
         )
+        # DEC-178 : MoneyFusion seul facture des frais, ajoutés au montant dû (le total est ce
+        # qui lui est envoyé) ; SasPay/Bictorys n'en ont pas dans le code (DEC-171 : réglé côté
+        # compte MoneyFusion, pas ici, pour SasPay).
+        total_xof = fee_xof_value = None
+        if provider == MONEYFUSION:
+            total_xof = moneyfusion.total_with_fee_xof(offer.amount_due_xof)
+            fee_xof_value = total_xof - offer.amount_due_xof
         payment = SubscriptionPayment.objects.create(
             subscription=subscription,
             provider=provider,
             provider_reference=reference,
             amount_xof=offer.amount_due_xof,
+            fee_xof=fee_xof_value,
+            total_xof=total_xof,
         )
     back = f"{settings.FRONTEND_URL}/app/abonnement"
     if provider == MONEYFUSION:
         try:
             checkout = moneyfusion.create_checkout(
-                amount_xof=offer.amount_due_xof,
+                # DEC-178 : le total (montant dû + frais) est envoyé à MoneyFusion, pas
+                # seulement le montant dû, pour qu'Access Digital Groupe reçoive ce dernier
+                # en entier.
+                amount_xof=total_xof,
                 reference=reference,
                 return_url=f"{back}?paiement=ok",
                 # Aucune adresse publique du backend n'existe dans les réglages (vérifié dans
@@ -433,14 +455,19 @@ def _reconcile_moneyfusion_reference(reference: str) -> str:
     if status == "paid":
 
         def matches(payment):  # anti-fraude : montant recontrôlé, jamais celui de l'avis
-            # Le payeur doit avoir réglé exactement le prix : soit les frais lui sont ajoutés
-            # (`Montant` == prix, DEC-171), soit MoneyFusion les retient sur ce que reçoit le
-            # marchand (`Montant` + `frais` == prix, constaté le 14/12/2026). Jamais moins.
+            # DEC-178 : le total (montant dû + frais) est maintenant envoyé à MoneyFusion, qui
+            # doit donc reverser au moins le montant dû (`Montant` ≥ montant dû). Si
+            # MoneyFusion retient malgré tout des frais sur ce qu'il reverse, le total qu'il a
+            # reçu doit correspondre (`Montant` + `frais` == total envoyé).
             amount, fees = state["amount"], state.get("fees")
             if amount is None:
                 return False
-            if amount == payment.amount_xof:
+            if amount >= payment.amount_xof:
                 return True
+            if payment.total_xof is not None:
+                return fees is not None and fees >= 0 and amount + fees == payment.total_xof
+            # Comportement d'avant DEC-178 (paiement MoneyFusion créé avant ce changement, sans
+            # total enregistré) : le prix seul était envoyé, les frais étaient retenus dessus.
             return fees is not None and fees >= 0 and amount + fees == payment.amount_xof
 
         return _activate(reference, provider=MONEYFUSION, method=state["method"], check=matches)

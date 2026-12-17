@@ -1,5 +1,5 @@
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 
 from apps.accounts.models import SellerProfile
 from apps.core.models import TimeStampedModel
@@ -113,6 +113,13 @@ class SubscriptionPayment(TimeStampedModel):
     provider = models.CharField(max_length=32)
     provider_reference = models.CharField(max_length=128)
     amount_xof = models.PositiveBigIntegerField()
+    # DEC-178 : frais MoneyFusion ajoutés au moment du paiement et total envoyé au
+    # prestataire. ``amount_xof`` reste le montant dû (prix ou différence de niveau) — il sert
+    # toujours au calcul de la période et au contrôle anti-fraude. ``fee_xof``/``total_xof``
+    # sont ``null`` pour SasPay, Bictorys, l'activation manuelle (aucun frais), et pour tout
+    # paiement MoneyFusion créé avant ce changement (comportement d'avant conservé).
+    fee_xof = models.PositiveIntegerField(null=True, blank=True)
+    total_xof = models.PositiveBigIntegerField(null=True, blank=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
     paid_at = models.DateTimeField(null=True, blank=True)
 
@@ -124,6 +131,12 @@ class SubscriptionPayment(TimeStampedModel):
             ),
             models.CheckConstraint(
                 condition=Q(amount_xof__gt=0), name="subscription_payment_positive"
+            ),
+            # DEC-178 : quand un total est enregistré, il doit être le montant dû + les frais.
+            models.CheckConstraint(
+                condition=Q(total_xof__isnull=True)
+                | Q(fee_xof__isnull=False, total_xof=F("amount_xof") + F("fee_xof")),
+                name="subscription_payment_total_consistent",
             ),
             # Un webhook rejoué n'active pas deux périodes.
             models.UniqueConstraint(

@@ -11,6 +11,7 @@ from apps.core.permissions import IsSeller
 from apps.integrations import bictorys, saspay
 from apps.integrations.saspay import logger as saspay_logger
 from apps.subscriptions.models import Subscription, SubscriptionPlan, TrainingLink
+from apps.subscriptions.online import fee_quote_for
 from apps.subscriptions.online import is_available as online_payment_available
 from apps.subscriptions.periods import quotes_for
 from apps.subscriptions.selectors import catalog_access_for, renewal_reminder
@@ -94,10 +95,14 @@ class SellerSubscriptionRowSerializer(serializers.ModelSerializer):
 
     def get_payments(self, sub) -> list[dict]:
         # DEC-125 : chaque paiement réussi a un reçu, numéroté dans l'ordre des paiements.
+        # DEC-178 : frais et total payé affichés quand ils ont été enregistrés (MoneyFusion,
+        # depuis ce changement) ; sinon, aucun frais (``total_xof`` retombe sur ``amount_xof``).
         return [
             {
                 "receipt_number": f"AD-{p.paid_at:%Y}-{p.pk:06d}" if p.paid_at else None,
                 "amount_xof": p.amount_xof,
+                "fee_xof": p.fee_xof or 0,
+                "total_xof": p.total_xof if p.total_xof is not None else p.amount_xof,
                 "provider": p.provider,
                 "paid_at": p.paid_at,
             }
@@ -186,6 +191,12 @@ class QuoteSerializer(serializers.Serializer):
     available_from = serializers.DateTimeField(
         allow_null=True, help_text="DEC-138 : date à partir de laquelle la descente est possible"
     )
+    payment_fee_xof = serializers.IntegerField(
+        help_text="DEC-178 : frais ajoutés au moment de payer en ligne (0 si aucun, ou l'admin)"
+    )
+    total_to_pay_xof = serializers.IntegerField(
+        help_text="DEC-178 : montant dû + frais, c'est lui qui est envoyé au prestataire"
+    )
 
 
 class SellerSubscriptionOptionsView(APIView):
@@ -198,7 +209,11 @@ class SellerSubscriptionOptionsView(APIView):
     @extend_schema(responses=QuoteSerializer(many=True))
     def get(self, request):
         seller = request.user.seller_profile
-        return Response(QuoteSerializer(quotes_for(seller, timezone.now()), many=True).data)
+        quotes = quotes_for(seller, timezone.now())
+        for row in quotes:
+            # DEC-178 : frais calculés côté serveur uniquement, jamais par le client.
+            row["payment_fee_xof"], row["total_to_pay_xof"] = fee_quote_for(row["amount_due_xof"])
+        return Response(QuoteSerializer(quotes, many=True).data)
 
 
 class SaspayWebhookView(APIView):

@@ -6296,6 +6296,14 @@ components:
           format: date-time
           nullable: true
           description: 'DEC-138 : date à partir de laquelle la descente est possible'
+        payment_fee_xof:
+          type: integer
+          description: 'DEC-178 : frais ajoutés au moment de payer en ligne (0 si
+            aucun, ou l''admin)'
+        total_to_pay_xof:
+          type: integer
+          description: 'DEC-178 : montant dû + frais, c''est lui qui est envoyé au
+            prestataire'
       required:
       - allowed
       - amount_due_xof
@@ -6305,7 +6313,9 @@ components:
       - kind
       - level
       - monthly_price_xof
+      - payment_fee_xof
       - starts_at
+      - total_to_pay_xof
     QuoteKindEnum:
       enum:
       - new

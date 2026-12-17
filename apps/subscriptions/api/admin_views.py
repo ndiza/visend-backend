@@ -43,6 +43,10 @@ class SubscriptionRowSerializer(serializers.ModelSerializer):
         return [
             {
                 "amount_xof": p.amount_xof,
+                # DEC-178 : frais et total payé si enregistrés (MoneyFusion) ; aucun frais
+                # pour l'activation manuelle ou les autres prestataires.
+                "fee_xof": p.fee_xof or 0,
+                "total_xof": p.total_xof if p.total_xof is not None else p.amount_xof,
                 "provider": p.provider,
                 "reference": p.provider_reference,
                 "paid_at": p.paid_at,
@@ -79,6 +83,12 @@ class AdminSellerSubscriptionsView(APIView):
     def _body(self, seller):
         access = catalog_access_for(seller)
         history = seller.subscriptions.select_related("plan").order_by("-starts_at", "-id")
+        # DEC-168 : prix de chaque niveau pour ce vendeur, montée au prorata comprise.
+        # DEC-178 : jamais de frais pour l'activation manuelle par l'admin.
+        options = quotes_for(seller, timezone.now())
+        for row in options:
+            row["payment_fee_xof"] = 0
+            row["total_to_pay_xof"] = row["amount_due_xof"]
         return {
             "current": {
                 "level": access.level,
@@ -87,8 +97,7 @@ class AdminSellerSubscriptionsView(APIView):
                 "grace_until": access.grace_until,
             },
             "history": SubscriptionRowSerializer(history, many=True).data,
-            # DEC-168 : prix de chaque niveau pour ce vendeur, montée au prorata comprise.
-            "options": QuoteSerializer(quotes_for(seller, timezone.now()), many=True).data,
+            "options": QuoteSerializer(options, many=True).data,
         }
 
     @extend_schema(responses=dict)

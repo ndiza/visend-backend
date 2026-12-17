@@ -1,5 +1,10 @@
 """Adaptateur MoneyFusion (DEC-169) : paiement en ligne des abonnements.
 
+DEC-178 : frais MoneyFusion ajoutés au moment du paiement (le réglage dans le compte
+MoneyFusion seul n'a pas suffi, le 14/12 la plateforme n'a reçu que 9 603 F sur 9 900 F). Le
+total envoyé à MoneyFusion (``total_with_fee_xof``) couvre le montant dû et les frais, pour
+qu'Access Digital Groupe reçoive bien le montant entier.
+
 Spécification suivie : documentation publique docs.moneyfusion.net/fr/webapi, lue le
 12/12/2026 — NON vérifiée en conditions réelles (aucun appel réel n'a été fait). Rien n'a été
 inventé au-delà de ce texte ; voir PD-66 pour les points encore ouverts (frais, moyens actifs,
@@ -65,6 +70,32 @@ def parse_amount_xof(value) -> int | None:
         except ValueError:
             return None
     return None
+
+
+def fee_basis_points() -> int:
+    """Taux de frais MoneyFusion, en points de base (1/100 de %), réglable sans changer le
+    code (DEC-178, ``MONEYFUSION_FEE_BASIS_POINTS``)."""
+    return int(settings.MONEYFUSION_FEE_BASIS_POINTS)
+
+
+def total_with_fee_xof(amount_due_xof: int) -> int:
+    """Total à envoyer à MoneyFusion pour qu'Access Digital Groupe reçoive bien
+    ``amount_due_xof`` (DEC-178) : total = montant dû ÷ (1 − taux), arrondi au franc
+    supérieur. Division entière uniquement, jamais de flottant. Taux à 0 (ou mal réglé,
+    ≥ 100 %) : total = montant dû, sans frais."""
+    amount_due_xof = int(amount_due_xof)
+    basis_points = fee_basis_points()
+    if basis_points <= 0 or basis_points >= 10_000:
+        return amount_due_xof
+    numerator = amount_due_xof * 10_000
+    denominator = 10_000 - basis_points
+    return -(-numerator // denominator)  # division entière, arrondie au franc supérieur
+
+
+def fee_xof(amount_due_xof: int) -> int:
+    """Frais de paiement ajoutés (DEC-178) : différence entre le total envoyé à MoneyFusion
+    et le montant dû."""
+    return total_with_fee_xof(amount_due_xof) - int(amount_due_xof)
 
 
 def create_checkout(
