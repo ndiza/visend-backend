@@ -2,6 +2,7 @@
 
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.contrib.auth.hashers import make_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from django.utils.decorators import method_decorator
@@ -155,7 +156,11 @@ def _weak_password(request, exc: DjangoValidationError) -> Response:
 @method_decorator(csrf_protect, name="dispatch")
 class SignupView(APIView):
     """Inscription publique (DEC-116) : crée TOUJOURS un e-commerçant actif, jamais un admin,
-    et envoie le lien de confirmation de l'e-mail."""
+    et envoie le lien de confirmation de l'e-mail.
+
+    DEC-175 : la personne n'est pas connectée ; elle doit confirmer son adresse avant de se
+    connecter. L'échec de l'envoi de l'e-mail (prestataire indisponible) ne doit jamais faire
+    échouer l'inscription : `register_seller` avale cette erreur (voir `send_action_email`)."""
 
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
@@ -172,8 +177,23 @@ class SignupView(APIView):
             return _account_error(request, exc)
         except DjangoValidationError as exc:
             return _weak_password(request, exc)
-        login(request, seller.user, backend="django.contrib.auth.backends.ModelBackend")
         return Response(me_payload(seller.user), status=status.HTTP_201_CREATED)
+
+
+def _authenticate_by_email(request, email: str, password: str):
+    """E-mail et mot de passe (DEC-116). `None` si le compte n'existe pas ou le mot de passe
+    est faux : la même absence de réponse sert pour la connexion et pour le renvoi de l'e-mail
+    de confirmation (DEC-175), afin de ne jamais révéler si un compte existe.
+
+    Un compte inconnu calcule quand même un hachage du mot de passe reçu (jeté ensuite) : sans
+    ça, cette réponse serait nettement plus rapide qu'un mot de passe faux sur un compte
+    existant (le hachage, coûteux, ne serait jamais fait), ce qui permettrait de deviner si
+    une adresse est inscrite rien qu'en mesurant le temps de réponse."""
+    account = get_user_model().objects.filter(email__iexact=email.strip()).first()
+    if account is None:
+        make_password(password)
+        return None
+    return authenticate(request, username=account.username, password=password)
 
 
 class LoginSerializer(serializers.Serializer):
@@ -183,7 +203,11 @@ class LoginSerializer(serializers.Serializer):
 
 @method_decorator(csrf_protect, name="dispatch")
 class LoginView(APIView):
-    """Connexion par e-mail et mot de passe (DEC-116), vendeurs comme admins."""
+    """Connexion par e-mail et mot de passe (DEC-116), vendeurs comme admins.
+
+    DEC-175 : un vendeur dont l'adresse n'est pas confirmée ne peut pas se connecter, même
+    avec le bon mot de passe (`email_not_verified`, 403). Les admins et employés ne sont pas
+    concernés (pas de `SellerProfile`)."""
 
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
@@ -193,22 +217,21 @@ class LoginView(APIView):
     def post(self, request):
         payload = LoginSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        account = (
-            get_user_model()
-            .objects.filter(email__iexact=payload.validated_data["email"].strip())
-            .first()
-        )
-        user = (
-            authenticate(
-                request, username=account.username, password=payload.validated_data["password"]
-            )
-            if account
-            else None
+        user = _authenticate_by_email(
+            request, payload.validated_data["email"], payload.validated_data["password"]
         )
         if user is None:
             # Message neutre : on ne révèle pas si le compte existe.
             return error_response(
                 request, 400, "invalid_credentials", "E-mail ou mot de passe incorrect."
+            )
+        profile = getattr(user, "seller_profile", None)
+        if profile is not None and profile.email_verified_at is None:
+            return error_response(
+                request,
+                403,
+                "email_not_verified",
+                "Confirmez d'abord votre adresse e-mail.",
             )
         login(request, user)
         return Response(me_payload(user))
@@ -218,6 +241,7 @@ class TokenSerializer(serializers.Serializer):
     token = serializers.CharField(max_length=500)
 
 
+@method_decorator(csrf_protect, name="dispatch")
 class EmailConfirmView(APIView):
     """Lien reçu par e-mail : confirme l'adresse (DEC-116). Sans connexion nécessaire."""
 
@@ -236,17 +260,39 @@ class EmailConfirmView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class EmailResendView(APIView):
-    """Renvoie le lien de confirmation de l'e-mail au vendeur connecté."""
+class EmailResendSerializer(serializers.Serializer):
+    email = serializers.CharField(max_length=254)
+    password = serializers.CharField(write_only=True, max_length=128)
 
-    permission_classes = [IsSeller]
+
+@method_decorator(csrf_protect, name="dispatch")
+class EmailResendView(APIView):
+    """Renvoie le lien de confirmation de l'e-mail (DEC-175), utilisable sans être connecté :
+    tant que l'adresse n'est pas confirmée, la connexion est refusée (`email_not_verified`),
+    donc cette route ne peut pas demander une session. Le mot de passe est exigé, comme à la
+    connexion, pour ne jamais révéler si un compte existe à partir de la seule adresse."""
+
+    permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "auth"
 
-    @extend_schema(request=None, responses={204: None})
+    @extend_schema(request=EmailResendSerializer, responses={204: None})
     def post(self, request):
-        if request.user.seller_profile.email_verified_at is None:
-            send_email_confirmation(request.user)
+        payload = EmailResendSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        user = _authenticate_by_email(
+            request, payload.validated_data["email"], payload.validated_data["password"]
+        )
+        if user is None:
+            return error_response(
+                request, 400, "invalid_credentials", "E-mail ou mot de passe incorrect."
+            )
+        profile = getattr(user, "seller_profile", None)
+        if profile is not None and profile.email_verified_at is None:
+            try:
+                send_email_confirmation(user)
+            except AccountError as exc:
+                return _account_error(request, exc)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -551,7 +597,7 @@ _SuspensionStateSerializer = inline_serializer(
 
 
 class SellerSuspensionAppealView(APIView):
-    """DEC-163 : un vendeur suspendu peut contester, l'admin répond sous 5 jours ouvrés."""
+    """DEC-163 : un vendeur suspendu peut contester, l'admin répond sous 5 jours (DEC-174)."""
 
     permission_classes = [IsSeller]
 

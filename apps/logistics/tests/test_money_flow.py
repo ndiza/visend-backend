@@ -8,14 +8,14 @@ from django.utils import timezone
 from apps.accounts.models import SellerProfile
 from apps.audit.models import AuditEvent
 from apps.commissions.models import Commission, Payout, SellerCharge
-from apps.core.working_time import add_months, add_working_hours
+from apps.core.working_time import add_hours, add_months
 from apps.inventory.models import StockMovement
 from apps.orders.models import Order
 
 ORDERS = "/api/v1/admin/orders"
 
 
-# --- Délais (DEC-63)
+# --- Délais (DEC-174 : 7 jours sur 7, 24 h sur 24, sans jours fériés)
 
 
 @pytest.mark.parametrize(
@@ -24,16 +24,17 @@ ORDERS = "/api/v1/admin/orders"
         (datetime(2026, 11, 16, 9, tzinfo=UTC), datetime(2026, 11, 17, 9, tzinfo=UTC)),  # lun → mar
         (
             datetime(2026, 11, 20, 15, tzinfo=UTC),
-            datetime(2026, 11, 23, 15, tzinfo=UTC),
-        ),  # ven → lun
+            datetime(2026, 11, 21, 15, tzinfo=UTC),
+        ),  # ven → sam
         (
+            # samedi 10 h → dimanche 10 h : le week-end compte (DEC-174).
             datetime(2026, 11, 21, 10, tzinfo=UTC),
-            datetime(2026, 11, 24, 0, tzinfo=UTC),
-        ),  # sam → mar
+            datetime(2026, 11, 22, 10, tzinfo=UTC),
+        ),
     ],
 )
-def test_dec63_24_working_hours_monday_to_friday(start, expected):
-    assert add_working_hours(start, 24) == expected
+def test_dec174_24_hours_count_every_day_of_the_week(start, expected):
+    assert add_hours(start, 24) == expected
 
 
 def test_add_months_keeps_the_last_day_of_short_months():
@@ -104,16 +105,15 @@ def test_dec134_the_cash_must_match_the_kept_products_and_delivery(admin_client,
     assert order.status == Order.Status.SHIPPING  # rien n'a été enregistré
 
 
-def test_dec63_the_commission_is_due_24_working_hours_after_remittance(
-    admin_client, shipped, watch
-):
+def test_dec174_the_commission_is_due_24_hours_after_remittance(admin_client, shipped, watch):
     order = shipped([(watch, 1)])
     _deliver(admin_client, order, [(watch, 1)], amount=15_000)
     admin_client.post(f"{ORDERS}/{order.public_id}/cash-remittance")
 
     commission = Commission.objects.get(order=order)
     remitted_at = order.cash_remittance.remitted_at
-    assert commission.due_at == add_working_hours(remitted_at, 24)
+    # Comparaison directe à une durée calendaire (DEC-174), sans dépendre de `add_hours`.
+    assert commission.due_at == remitted_at + timedelta(hours=24)
 
 
 def test_dec43_partial_delivery_commission_only_on_kept_products(admin_client, shipped, watch, bag):

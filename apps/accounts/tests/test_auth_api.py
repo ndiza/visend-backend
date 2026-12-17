@@ -2,11 +2,13 @@
 (DEC-116, qui remplace en partie DEC-75 et DEC-87 ; ADR-0006)."""
 
 import re
+from datetime import timedelta
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.throttling import ScopedRateThrottle
 
@@ -29,28 +31,39 @@ def _clean_cache():
     yield
 
 
+def _link(message) -> str:
+    return re.search(r"(http\S+)", message.body).group(1)
+
+
 @pytest.fixture
 def signed_up(db):
+    """DEC-175 : inscrit, confirme l'adresse (comme en suivant le lien reçu), puis connecte —
+    la plupart des tests veulent un vendeur confirmé et connecté, sans refaire ce parcours."""
     client = APIClient()
     response = client.post("/api/v1/auth/signup", SIGNUP, format="json")
     assert response.status_code == 201
+    token = _link(mail.outbox[-1]).split("jeton=")[1]
+    APIClient().post("/api/v1/auth/email/confirm", {"token": token}, format="json")
+    login = client.post(
+        "/api/v1/auth/login", {"email": SIGNUP["email"], "password": PASSWORD}, format="json"
+    )
+    assert login.status_code == 200
     return client
-
-
-def _link(message) -> str:
-    return re.search(r"(http\S+)", message.body).group(1)
 
 
 # --- Inscription
 
 
 @pytest.mark.django_db
-def test_signup_creates_an_active_seller_and_logs_in():
-    """DEC-116 : compte actif tout de suite, sans pièce d'identité ni validation par l'admin."""
+def test_signup_creates_an_active_seller_but_does_not_log_in():
+    """DEC-116 : compte actif tout de suite, sans pièce d'identité ni validation par l'admin.
+    DEC-175 : l'inscription ne connecte plus ; l'adresse doit d'abord être confirmée."""
     client = APIClient()
 
-    body = client.post("/api/v1/auth/signup", SIGNUP, format="json").json()
+    response = client.post("/api/v1/auth/signup", SIGNUP, format="json")
+    body = response.json()
 
+    assert response.status_code == 201
     assert body["role"] == "seller"
     assert body["email"] == "awa.diop@example.com"
     assert body["seller"]["phone"] == "+221770000001"
@@ -60,7 +73,7 @@ def test_signup_creates_an_active_seller_and_logs_in():
     profile = SellerProfile.objects.get()
     assert profile.legal_status == "individual" and profile.reviewed_by is None
     assert profile.reviewed_at is not None and profile.terms_accepted_at is not None
-    assert client.get("/api/v1/auth/me").status_code == 200
+    assert client.get("/api/v1/auth/me").status_code == 403
 
 
 @pytest.mark.django_db
@@ -179,6 +192,36 @@ def test_the_phone_no_longer_logs_in(signed_up):
     assert response.json()["error"]["code"] == "invalid_credentials"
 
 
+@pytest.mark.django_db
+def test_dec175_an_unconfirmed_seller_cannot_log_in_even_with_the_right_password():
+    APIClient().post("/api/v1/auth/signup", SIGNUP, format="json")
+
+    response = APIClient().post(
+        "/api/v1/auth/login",
+        {"email": "awa.diop@example.com", "password": PASSWORD},
+        format="json",
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "email_not_verified"
+
+
+@pytest.mark.django_db
+def test_dec175_a_wrong_password_still_gets_the_neutral_message_when_unconfirmed():
+    """Le mot de passe doit être correct pour recevoir `email_not_verified` : sinon l'erreur
+    habituelle, pour ne pas révéler si une adresse est confirmée."""
+    APIClient().post("/api/v1/auth/signup", SIGNUP, format="json")
+
+    response = APIClient().post(
+        "/api/v1/auth/login",
+        {"email": "awa.diop@example.com", "password": "pas-le-bon"},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_credentials"
+
+
 def test_a_wrong_password_gets_a_neutral_message(signed_up):
     response = APIClient().post(
         "/api/v1/auth/login",
@@ -240,6 +283,24 @@ def test_adr0006_login_is_protected_against_csrf():
     assert response.status_code == 400  # le CSRF passe ; les identifiants sont faux
 
 
+@pytest.mark.django_db
+def test_an_unknown_account_still_hashes_the_password_to_avoid_a_timing_leak(monkeypatch):
+    """Sans ça, un compte inconnu répondrait plus vite qu'un mot de passe faux sur un compte
+    existant (pas de hachage fait), ce qui permettrait de deviner si une adresse est inscrite
+    rien qu'en mesurant le temps de réponse."""
+    calls = []
+    monkeypatch.setattr(
+        "apps.accounts.api.views.make_password", lambda password: calls.append(password)
+    )
+
+    response = APIClient().post(
+        "/api/v1/auth/login", {"email": "inconnu@example.com", "password": "x"}, format="json"
+    )
+
+    assert response.json()["error"]["code"] == "invalid_credentials"
+    assert calls == ["x"]
+
+
 def test_login_attempts_are_limited(signed_up, monkeypatch):
     monkeypatch.setattr(ScopedRateThrottle, "THROTTLE_RATES", {"auth": "3/min"})
     client = APIClient()
@@ -255,13 +316,21 @@ def test_login_attempts_are_limited(signed_up, monkeypatch):
 # --- Confirmation de l'e-mail
 
 
-def test_the_link_confirms_the_email(signed_up):
+@pytest.mark.django_db
+def test_the_link_confirms_the_email_and_then_login_works():
+    """DEC-175 : le lien confirme sans connecter ; la connexion devient ensuite possible."""
+    client = APIClient()
+    client.post("/api/v1/auth/signup", SIGNUP, format="json")
     token = _link(mail.outbox[-1]).split("jeton=")[1]
 
     response = APIClient().post("/api/v1/auth/email/confirm", {"token": token}, format="json")
 
     assert response.status_code == 204
-    assert signed_up.get("/api/v1/auth/me").json()["seller"]["email_verified"] is True
+    login = client.post(
+        "/api/v1/auth/login", {"email": "awa.diop@example.com", "password": PASSWORD}, format="json"
+    )
+    assert login.status_code == 200
+    assert login.json()["seller"]["email_verified"] is True
 
 
 @pytest.mark.django_db
@@ -272,11 +341,121 @@ def test_a_forged_link_is_refused():
     assert response.json()["error"]["code"] == "invalid_token"
 
 
-def test_the_seller_can_ask_for_a_new_link(signed_up):
+def _backdate_last_confirmation_email(seconds=61):
+    """Simule un envoi précédent assez ancien pour ne plus être soumis au délai minimal."""
+    profile = SellerProfile.objects.get()
+    profile.email_confirmation_sent_at = timezone.now() - timedelta(seconds=seconds)
+    profile.save(update_fields=["email_confirmation_sent_at"])
+
+
+@pytest.mark.django_db
+def test_dec175_the_seller_can_ask_for_a_new_link_without_being_logged_in():
+    APIClient().post("/api/v1/auth/signup", SIGNUP, format="json")
+    mail.outbox.clear()
+    _backdate_last_confirmation_email()
+
+    response = APIClient().post(
+        "/api/v1/auth/email/resend",
+        {"email": "awa.diop@example.com", "password": PASSWORD},
+        format="json",
+    )
+
+    assert response.status_code == 204
+    assert len(mail.outbox) == 1
+
+
+@pytest.mark.django_db
+def test_dec175_resending_requires_the_right_password():
+    """Mot de passe exigé : jamais de renvoi, ni de fuite, à partir de la seule adresse."""
+    APIClient().post("/api/v1/auth/signup", SIGNUP, format="json")
     mail.outbox.clear()
 
-    assert signed_up.post("/api/v1/auth/email/resend").status_code == 204
+    response = APIClient().post(
+        "/api/v1/auth/email/resend",
+        {"email": "awa.diop@example.com", "password": "pas-le-bon"},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_credentials"
+    assert len(mail.outbox) == 0
+
+
+@pytest.mark.django_db
+def test_dec175_resending_for_an_already_confirmed_address_sends_nothing(signed_up):
+    mail.outbox.clear()
+
+    response = APIClient().post(
+        "/api/v1/auth/email/resend",
+        {"email": "awa.diop@example.com", "password": PASSWORD},
+        format="json",
+    )
+
+    assert response.status_code == 204
+    assert len(mail.outbox) == 0
+
+
+@pytest.mark.django_db
+def test_dec175_resending_twice_too_soon_is_refused():
+    APIClient().post("/api/v1/auth/signup", SIGNUP, format="json")
+    mail.outbox.clear()
+    _backdate_last_confirmation_email()
+    payload = {"email": "awa.diop@example.com", "password": PASSWORD}
+
+    first = APIClient().post("/api/v1/auth/email/resend", payload, format="json")
+    second = APIClient().post("/api/v1/auth/email/resend", payload, format="json")
+
+    assert first.status_code == 204
+    assert second.status_code == 429
+    assert second.json()["error"]["code"] == "code_resend_too_soon"
     assert len(mail.outbox) == 1
+
+
+@pytest.mark.django_db
+def test_dec175_the_very_first_email_after_signup_already_counts_towards_the_delay():
+    """Cliquer « renvoyer » tout de suite après l'inscription attend aussi 60 s : un seul
+    compteur par compte, qu'il s'agisse du premier envoi (inscription) ou d'un renvoi."""
+    APIClient().post("/api/v1/auth/signup", SIGNUP, format="json")
+    mail.outbox.clear()
+
+    response = APIClient().post(
+        "/api/v1/auth/email/resend",
+        {"email": "awa.diop@example.com", "password": PASSWORD},
+        format="json",
+    )
+
+    assert response.status_code == 429
+    assert response.json()["error"]["code"] == "code_resend_too_soon"
+    assert len(mail.outbox) == 0
+
+
+@pytest.mark.django_db
+def test_dec175_confirm_and_resend_are_protected_against_csrf():
+    """Comme la connexion (ADR-0006) : même un visiteur non connecté présente le jeton CSRF."""
+    client = APIClient(enforce_csrf_checks=True)
+
+    confirm = client.post("/api/v1/auth/email/confirm", {"token": "faux"}, format="json")
+    resend = client.post(
+        "/api/v1/auth/email/resend",
+        {"email": "x@example.com", "password": "y"},
+        format="json",
+    )
+    assert confirm.status_code == 403
+    assert resend.status_code == 403
+
+    client.get("/api/v1/auth/csrf")
+    token = client.cookies["csrftoken"].value
+    confirm = client.post(
+        "/api/v1/auth/email/confirm", {"token": "faux"}, format="json", HTTP_X_CSRFTOKEN=token
+    )
+    resend = client.post(
+        "/api/v1/auth/email/resend",
+        {"email": "x@example.com", "password": "y"},
+        format="json",
+        HTTP_X_CSRFTOKEN=token,
+    )
+    assert confirm.status_code == 400  # le CSRF passe ; le jeton de confirmation est faux
+    assert resend.status_code == 400  # le CSRF passe ; les identifiants sont faux
 
 
 # --- Mot de passe oublié

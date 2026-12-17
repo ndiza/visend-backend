@@ -212,6 +212,8 @@ FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173").rstrip("/
 PHONE_CODE_TTL_SECONDS = 10 * 60
 PHONE_CODE_MAX_ATTEMPTS = 5
 PHONE_CODE_RESEND_SECONDS = 60
+# DEC-175 : délai minimal entre deux renvois de l'e-mail de confirmation (compté en base).
+EMAIL_CONFIRMATION_RESEND_SECONDS = int(os.environ.get("EMAIL_CONFIRMATION_RESEND_SECONDS", 60))
 # Code de changement de compte de versement (DEC-158) : valeurs confirmées par DEC-167.
 PAYOUT_CODE_TTL_SECONDS = int(os.environ.get("PAYOUT_CODE_TTL_SECONDS", 15 * 60))
 PAYOUT_CODE_MAX_ATTEMPTS = int(os.environ.get("PAYOUT_CODE_MAX_ATTEMPTS", 5))

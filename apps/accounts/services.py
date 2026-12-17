@@ -126,6 +126,23 @@ EMAIL_TOKEN_MAX_AGE = 7 * 24 * 3600  # 7 jours
 
 
 def send_email_confirmation(user) -> None:
+    """Envoie le lien de confirmation. DEC-175 : au plus un envoi toutes les
+    `EMAIL_CONFIRMATION_RESEND_SECONDS` par compte, compté en base (`email_confirmation_sent_at`),
+    pour éviter d'arroser une boîte e-mail de renvois. La toute première fois (inscription),
+    cette date est vide : jamais de blocage inattendu à la création du compte."""
+    profile = getattr(user, "seller_profile", None)
+    now = timezone.now()
+    if profile is not None:
+        last = profile.email_confirmation_sent_at
+        wait = timedelta(seconds=settings.EMAIL_CONFIRMATION_RESEND_SECONDS)
+        if last is not None and now - last < wait:
+            raise AccountError(
+                "code_resend_too_soon",
+                "Patientez avant de demander un nouveau lien.",
+                {"retry_after_seconds": int((last + wait - now).total_seconds()) + 1},
+            )
+        profile.email_confirmation_sent_at = now
+        profile.save(update_fields=["email_confirmation_sent_at", "updated_at"])
     token = signing.dumps({"u": str(user.public_id), "e": user.email}, salt=_EMAIL_SALT)
     link = f"{settings.FRONTEND_URL}/confirmer-email?jeton={token}"
     send_action_email(

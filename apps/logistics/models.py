@@ -92,8 +92,8 @@ class DeliveryAttempt(AppendOnlyModel):
 class CashRemittance(TimeStampedModel):
     """Encaissement en espèces dans Dakar et remise à VISEND (DEC-28, DEC-46, DEC-47, DEC-50).
 
-    Le délai de 24 h ouvrées de versement part de la confirmation de la remise par l'admin
-    (remitted_at, DEC-46, DEC-63). Le livreur doit remettre les espèces sous 24 h (DEC-47).
+    Le délai de 24 h de versement part de la confirmation de la remise par l'admin
+    (remitted_at, DEC-46, DEC-174). Le livreur doit remettre les espèces sous 24 h (DEC-47).
     """
 
     order = models.OneToOneField(

@@ -1,19 +1,33 @@
 """Permissions par rôle (security-architecture §3)."""
 
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import BasePermission
 
 
+class EmailNotVerified(PermissionDenied):
+    """DEC-175 : une session déjà ouverte avant la confirmation de l'adresse ne doit pas
+    pouvoir continuer à utiliser l'espace vendeur (ex. un onglet resté ouvert)."""
+
+    default_detail = "Confirmez d'abord votre adresse e-mail."
+    default_code = "email_not_verified"
+
+
 class IsSeller(BasePermission):
-    """Vendeur connecté, avec un profil vendeur. Un admin n'accède pas aux routes /seller/*."""
+    """Vendeur connecté, avec un profil vendeur et l'adresse e-mail confirmée (DEC-175).
+    Un admin n'accède pas aux routes /seller/*."""
 
     def has_permission(self, request, view):
         user = request.user
-        return bool(
+        if not (
             user
             and user.is_authenticated
             and user.role == "seller"
             and hasattr(user, "seller_profile")
-        )
+        ):
+            return False
+        if user.seller_profile.email_verified_at is None:
+            raise EmailNotVerified()
+        return True
 
 
 class IsAdminRole(BasePermission):

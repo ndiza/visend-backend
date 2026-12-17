@@ -12,7 +12,7 @@ from django.utils import timezone
 from apps.accounts.models import SellerProfile
 from apps.accounts.selectors import payout_hold_until
 from apps.commissions.models import Commission, Payout, SellerCharge
-from apps.core.working_time import add_working_hours
+from apps.core.working_time import add_hours
 from apps.orders.models import Order
 
 
@@ -25,7 +25,7 @@ class CommissionError(Exception):
 
 
 def create_commission(order: Order, *, settled_at: datetime) -> Commission | None:
-    """Commission par exemplaire gardé (DEC-45), due 24 h ouvrées après l'encaissement (DEC-63).
+    """Commission par exemplaire gardé (DEC-45), due 24 h après l'encaissement (DEC-174).
 
     Les sommes dues par le vendeur sont retenues en premier, les plus anciennes d'abord ;
     le reste éventuel est reporté sur les commissions suivantes (DEC-85).
@@ -38,7 +38,7 @@ def create_commission(order: Order, *, settled_at: datetime) -> Commission | Non
             order=order,
             seller=order.seller,
             amount_xof=amount,
-            due_at=add_working_hours(settled_at, 24),
+            due_at=add_hours(settled_at, 24),
         )
         available = amount
         for charge in (

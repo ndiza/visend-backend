@@ -121,11 +121,11 @@ def test_L4_B_38_a_second_appeal_is_refused_while_one_is_pending(suspended, sell
     assert SuspensionAppeal.objects.filter(seller=suspended).count() == 1
 
 
-# --- L4-B-39 : date limite = 5 jours ouvrés ---------------------------------------------------
+# --- L4-B-39 : date limite = 5 jours (DEC-174) --------------------------------------------
 
 
 @pytest.mark.django_db
-def test_L4_B_39_response_deadline_is_5_working_days_later(suspended, monkeypatch):
+def test_L4_B_39_response_deadline_is_5_calendar_days_later(suspended, monkeypatch):
     from datetime import UTC, datetime
 
     friday_10am = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)  # un vendredi
@@ -133,8 +133,9 @@ def test_L4_B_39_response_deadline_is_5_working_days_later(suspended, monkeypatc
 
     appeal = submit_appeal(suspended, text="Je conteste.")
 
-    # 5 jours ouvrés plus tard : le vendredi suivant, à la même heure (week-ends exclus).
-    assert appeal.respond_by == datetime(2026, 12, 25, 10, 0, tzinfo=UTC)
+    # 5 jours calendaires plus tard : le mercredi suivant, à la même heure (DEC-174 : le
+    # week-end compte).
+    assert appeal.respond_by == datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
 
 
 # --- L4-B-40 : état courant ---------------------------------------------------------------

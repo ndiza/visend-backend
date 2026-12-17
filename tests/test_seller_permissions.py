@@ -37,6 +37,32 @@ def test_a_user_without_seller_profile_is_refused(django_user_model, url):
     assert client.get(url).status_code == 403
 
 
+@pytest.mark.parametrize("url", SELLER_ROUTES)
+def test_dec175_a_session_opened_before_confirming_the_email_is_cut_off(seller, seller_client, url):
+    """Un onglet resté ouvert avant la confirmation de l'adresse ne doit pas continuer à
+    utiliser l'espace vendeur (la connexion elle-même est déjà refusée, LoginView)."""
+    seller.email_verified_at = None
+    seller.save(update_fields=["email_verified_at"])
+    client = seller_client(seller)
+
+    response = client.get(url)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "email_not_verified"
+    assert response.json()["error"]["message"] == "Confirmez d'abord votre adresse e-mail."
+
+
+def test_dec175_auth_me_and_logout_still_work_for_an_unconfirmed_session(seller, seller_client):
+    """Le frontend doit pouvoir lire l'état et se déconnecter proprement (ni l'un ni l'autre
+    ne passe par `IsSeller`)."""
+    seller.email_verified_at = None
+    seller.save(update_fields=["email_verified_at"])
+    client = seller_client(seller)
+
+    assert client.get("/api/v1/auth/me").status_code == 200
+    assert client.post("/api/v1/auth/logout").status_code == 204
+
+
 def test_seller_views_never_query_products_directly():
     """backend-architecture §4 : toute lecture vendeur passe par catalog.selectors."""
     root = Path(__file__).resolve().parent.parent / "apps"

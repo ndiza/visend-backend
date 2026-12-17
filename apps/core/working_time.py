@@ -1,33 +1,18 @@
-"""Calculs de délais en heures ouvrées (DEC-63 : du lundi au vendredi).
+"""Calculs de délais (DEC-174 : 7 jours sur 7, 24 h sur 24, sans jours fériés).
 
-Les jours fériés ne sont pas encore pris en compte : la règle n'est pas décidée (PD-10).
-Le Sénégal est en UTC+0 toute l'année : le calcul en UTC suffit.
+Remplace l'ancien calcul en heures ouvrées (DEC-63, du lundi au vendredi), abandonné :
+les délais de la plateforme (versement de la commission, réponse à une contestation…) sont
+désormais de simples durées calendaires. Le Sénégal est en UTC+0 toute l'année : le calcul
+en UTC suffit.
 """
 
 import calendar
 from datetime import datetime, timedelta
 
 
-def _is_working_day(moment: datetime) -> bool:
-    return moment.weekday() < 5  # lundi = 0 … vendredi = 4
-
-
-def add_working_hours(start: datetime, hours: int) -> datetime:
-    """Ajoute `hours` heures en ne comptant que les heures du lundi au vendredi."""
-    moment = start
-    remaining = timedelta(hours=hours)
-    while remaining > timedelta(0):
-        if not _is_working_day(moment):
-            # Saut au lundi 00:00 suivant.
-            moment = (moment + timedelta(days=7 - moment.weekday())).replace(
-                hour=0, minute=0, second=0, microsecond=0
-            )
-            continue
-        end_of_day = moment.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
-        step = min(remaining, end_of_day - moment)
-        moment += step
-        remaining -= step
-    return moment
+def add_hours(start: datetime, hours: int) -> datetime:
+    """Ajoute `hours` heures calendaires (DEC-174) : week-ends et jours fériés comptent."""
+    return start + timedelta(hours=hours)
 
 
 def add_months(moment: datetime, months: int) -> datetime:

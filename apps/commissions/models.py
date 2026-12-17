@@ -51,9 +51,9 @@ class Payout(TimeStampedModel):
 class Commission(TimeStampedModel):
     """Commission due au vendeur sur une commande payée (DEC-32, DEC-43, DEC-45).
 
-    Montant = somme des commissions par exemplaire gardé. Échéance : 24 h ouvrées après la
+    Montant = somme des commissions par exemplaire gardé. Échéance : 24 h après la
     remise des espèces (Dakar, DEC-46) ou la réception du paiement (hors Dakar, DEC-56), selon
-    DEC-63. Le calcul est fait par commissions.services.
+    DEC-174. Le calcul est fait par commissions.services.
     """
 
     class Status(models.TextChoices):

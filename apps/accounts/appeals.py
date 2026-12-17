@@ -1,4 +1,4 @@
-"""Contestation d'une suspension (DEC-163). Délai de réponse : 5 jours ouvrés (DEC-63).
+"""Contestation d'une suspension (DEC-163). Délai de réponse : 5 jours (DEC-174).
 
 Hypothèses appliquées en l'absence de validation du fondateur (faciles à changer) :
 - Seule l'admin voit et traite les contestations (jamais l'employé, A-10).
@@ -14,10 +14,10 @@ from django.utils import timezone
 from apps.accounts.models import SellerProfile, SuspensionAppeal
 from apps.accounts.services import AccountError, reactivate_seller
 from apps.audit.services import record
-from apps.core.working_time import add_working_hours
+from apps.core.working_time import add_hours
 from apps.integrations.email import send_action_email
 
-APPEAL_RESPONSE_WORKING_HOURS = 5 * 24  # DEC-163 : 5 jours ouvrés
+APPEAL_RESPONSE_HOURS = 5 * 24  # DEC-163, DEC-174 : 5 jours
 TEXT_MAX_LENGTH = 1_000
 
 
@@ -48,7 +48,7 @@ def submit_appeal(seller: SellerProfile, *, text: str) -> SuspensionAppeal:
                 # Date sûre si `reviewed_at` est vide (donnée historique) : pas de 500.
                 suspended_at=locked_seller.reviewed_at or now,
                 text=text,
-                respond_by=add_working_hours(now, APPEAL_RESPONSE_WORKING_HOURS),
+                respond_by=add_hours(now, APPEAL_RESPONSE_HOURS),
             )
             record(
                 seller.user,

@@ -77,6 +77,9 @@ class SellerProfile(PublicIdModel, TimeStampedModel):
     phone_verified_at = models.DateTimeField(null=True, blank=True)
     # DEC-116 : confirmation de l'e-mail par un lien. Ne bloque rien (compte actif tout de suite).
     email_verified_at = models.DateTimeField(null=True, blank=True)
+    # DEC-175 : date du dernier envoi (inscription ou renvoi), pour un délai minimal entre deux
+    # renvois (EMAIL_CONFIRMATION_RESEND_SECONDS).
+    email_confirmation_sent_at = models.DateTimeField(null=True, blank=True)
     # DEC-90 : preuve de l'acceptation des conditions d'utilisation à l'inscription.
     # Vide pour les comptes créés avant cette règle.
     terms_accepted_at = models.DateTimeField(null=True, blank=True)
@@ -186,7 +189,7 @@ class PayoutAccountChange(models.Model):
 
 class SuspensionAppeal(PublicIdModel, TimeStampedModel):
     """Contestation d'une suspension par le vendeur (DEC-163) : l'admin répond sous 5 jours
-    ouvrés (« levée » réactive le vendeur, « maintenue » ne change rien)."""
+    (DEC-174 ; « levée » réactive le vendeur, « maintenue » ne change rien)."""
 
     class Status(models.TextChoices):
         PENDING = "pending", "En attente"

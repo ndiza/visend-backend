@@ -2744,19 +2744,40 @@ paths:
   /api/v1/auth/email/resend:
     post:
       operationId: v1_auth_email_resend_create
-      description: Renvoie le lien de confirmation de l'e-mail au vendeur connecté.
+      description: |-
+        Renvoie le lien de confirmation de l'e-mail (DEC-175), utilisable sans être connecté :
+        tant que l'adresse n'est pas confirmée, la connexion est refusée (`email_not_verified`),
+        donc cette route ne peut pas demander une session. Le mot de passe est exigé, comme à la
+        connexion, pour ne jamais révéler si un compte existe à partir de la seule adresse.
       tags:
       - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailResend'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/EmailResend'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/EmailResend'
+        required: true
       security:
       - cookieAuth: []
+      - {}
       responses:
         '204':
           description: No response body
   /api/v1/auth/login:
     post:
       operationId: v1_auth_login_create
-      description: Connexion par e-mail et mot de passe (DEC-116), vendeurs comme
-        admins.
+      description: |-
+        Connexion par e-mail et mot de passe (DEC-116), vendeurs comme admins.
+
+        DEC-175 : un vendeur dont l'adresse n'est pas confirmée ne peut pas se connecter, même
+        avec le bon mot de passe (`email_not_verified`, 403). Les admins et employés ne sont pas
+        concernés (pas de `SellerProfile`).
       tags:
       - v1
       requestBody:
@@ -2895,6 +2916,10 @@ paths:
       description: |-
         Inscription publique (DEC-116) : crée TOUJOURS un e-commerçant actif, jamais un admin,
         et envoie le lien de confirmation de l'e-mail.
+
+        DEC-175 : la personne n'est pas connectée ; elle doit confirmer son adresse avant de se
+        connecter. L'échec de l'envoi de l'e-mail (prestataire indisponible) ne doit jamais faire
+        échouer l'inscription : `register_seller` avale cette erreur (voir `send_action_email`).
       tags:
       - v1
       requestBody:
@@ -3897,7 +3922,7 @@ paths:
     get:
       operationId: v1_seller_suspension_appeal_retrieve
       description: 'DEC-163 : un vendeur suspendu peut contester, l''admin répond
-        sous 5 jours ouvrés.'
+        sous 5 jours (DEC-174).'
       tags:
       - v1
       security:
@@ -3912,7 +3937,7 @@ paths:
     post:
       operationId: v1_seller_suspension_appeal_create
       description: 'DEC-163 : un vendeur suspendu peut contester, l''admin répond
-        sous 5 jours ouvrés.'
+        sous 5 jours (DEC-174).'
       tags:
       - v1
       requestBody:
@@ -3971,6 +3996,19 @@ paths:
       operationId: v1_webhooks_bictorys_create
       description: Avis de paiement Bictorys. Toujours 200 une fois authentifié (Bictorys
         réessaie sinon).
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/webhooks/moneyfusion:
+    post:
+      operationId: v1_webhooks_moneyfusion_create
+      description: |-
+        Avis MoneyFusion (DEC-169). Aucune signature documentée : toujours 200, et l'avis n'agit
+        que comme un signal (voir `apps.subscriptions.online.handle_moneyfusion_webhook`).
       tags:
       - v1
       security:
@@ -5172,6 +5210,19 @@ components:
         * `open` - En cours
         * `resolved` - Résolu
         * `rejected` - Refusé
+    EmailResend:
+      type: object
+      properties:
+        email:
+          type: string
+          maxLength: 254
+        password:
+          type: string
+          writeOnly: true
+          maxLength: 128
+      required:
+      - email
+      - password
     GlobalJournalEntry:
       type: object
       description: Une ligne de l'historique (DEC-97).

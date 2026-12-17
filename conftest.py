@@ -2,6 +2,7 @@
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 
 from apps.accounts.models import SellerProfile
 from apps.catalog.models import Product
@@ -29,6 +30,9 @@ def make_seller(db):
             "full_name": f"Vendeur {n}",
             "legal_status": SellerProfile.LegalStatus.INDIVIDUAL,
             "phone": f"+22177000{n:04d}",
+            # DEC-175 : adresse déjà confirmée par défaut, pour ne pas bloquer les tests qui ne
+            # portent pas sur cette règle. Passez `email_verified_at=None` pour la tester.
+            "email_verified_at": timezone.now(),
         }
         values.update(overrides)
         return SellerProfile.objects.create(**values)
