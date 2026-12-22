@@ -22,6 +22,8 @@ ORDER_ACTIONS = (
     "order.delivery_recorded",
     "order.items_missing",
     "order.cancelled_by_admin",
+    # DEC-183 : « Livrée et payée » doit prévenir le vendeur comme les autres étapes.
+    "order.quick_settled",
 )
 PAYOUT_ACTIONS = ("payout.succeeded", "payout.failed")
 
@@ -76,6 +78,8 @@ def seller_notifications(seller) -> list[dict]:
                 row["title"] = f"Commande {order.code} : {step}"
             elif event.action == "order.delivery_recorded":
                 row["title"] = f"Commande {order.code} : livraison enregistrée"
+            elif event.action == "order.quick_settled":
+                row["title"] = f"Commande {order.code} : livrée et payée"
             elif event.action == "order.items_missing":
                 row["title"] = f"Commande {order.code} : un produit manque, votre choix est attendu"
             else:

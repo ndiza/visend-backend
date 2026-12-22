@@ -42,6 +42,26 @@ def test_the_seller_sees_their_own_events_only(
 
 
 @pytest.mark.django_db
+def test_p08_quick_settled_notifies_the_seller_like_other_steps(
+    seller, make_order, admin_user, seller_client
+):
+    """B2 (rapport vendeur) : « Livrée et payée » (DEC-183) doit prévenir le vendeur."""
+    mine = make_order()
+    record(
+        admin_user,
+        "order.quick_settled",
+        mine,
+        before={"status": "shipping"},
+        after={"status": "paid"},
+    )
+
+    rows = seller_client(seller).get(URL).json()
+
+    assert rows[0]["title"] == f"Commande {mine.code} : livrée et payée"
+    assert rows[0]["link"] == f"/app/commandes/{mine.public_id}"
+
+
+@pytest.mark.django_db
 def test_payout_events_carry_the_amount(seller, admin_user, seller_client):
     payout = Payout.objects.create(
         seller=seller,
