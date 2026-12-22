@@ -212,3 +212,20 @@ def test_L1_B_07_seller_indicators_help_text_says_commission_estimated_not_profi
 
     assert "commission estimée" in help_text.lower()
     assert "bénéfice" not in help_text.lower() and "benefice" not in help_text.lower()
+
+
+def test_p06_dashboard_query_count_does_not_grow_with_sellers_and_orders(
+    admin, make_seller, subscribe, make_order, django_assert_max_num_queries
+):
+    """P-06 (relecture, 22/12) : 51 requêtes étaient mesurées sur l'accueil admin (14
+    vendeurs). `awaiting_seller_overdue` ne doit plus recalculer tout `admin_indicators()`
+    (taux de refus par vendeur, abonnements qui expirent...) pour un simple compte."""
+    for _ in range(12):
+        s = make_seller()
+        subscribe(s, 1)
+
+    with django_assert_max_num_queries(25):
+        response = admin.get("/api/v1/admin/dashboard")
+
+    assert response.status_code == 200
+    assert "awaiting_seller_overdue" in response.json()

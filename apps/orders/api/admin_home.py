@@ -178,6 +178,29 @@ def seller_mix() -> list[dict]:
     return [{"key": k, "label": labels[k], "count": counts[k]} for k in order if counts.get(k)]
 
 
+def _awaiting_seller_since() -> dict:
+    """Commandes en attente d'un choix du vendeur, avec la date depuis laquelle (DEC-100).
+
+    Isolée de `admin_indicators()` (P-06) : l'accueil admin n'a besoin que du compte, pas de
+    tout le reste (taux de refus par vendeur, abonnements qui expirent...).
+    """
+    waiting = Order.objects.filter(status=S.AWAITING_SELLER).select_related("seller")
+    since = dict(
+        OrderStatusEvent.objects.filter(to_status=S.AWAITING_SELLER, order__in=waiting)
+        .values("order_id")
+        .annotate(at=Max("created_at"))
+        .values_list("order_id", "at")
+    )
+    return {"waiting": waiting, "since": since}
+
+
+def _awaiting_seller_overdue_count() -> int:
+    now = timezone.now()
+    awaiting = _awaiting_seller_since()
+    since = awaiting["since"]
+    return sum(1 for order_id, at in since.items() if now - at > AWAITING_SELLER_ALERT)
+
+
 def admin_indicators() -> dict:
     now = timezone.now()
     today = (
@@ -191,13 +214,8 @@ def admin_indicators() -> dict:
         by_label[key] = by_label.get(key, 0) + row["n"]
     order_of = {value: i for i, (value, _) in enumerate(S.choices)}
 
-    waiting = Order.objects.filter(status=S.AWAITING_SELLER).select_related("seller")
-    since = dict(
-        OrderStatusEvent.objects.filter(to_status=S.AWAITING_SELLER, order__in=waiting)
-        .values("order_id")
-        .annotate(at=Max("created_at"))
-        .values_list("order_id", "at")
-    )
+    awaiting = _awaiting_seller_since()
+    waiting, since = awaiting["waiting"], awaiting["since"]
     overdue = [
         {
             "id": o.public_id,
@@ -323,7 +341,7 @@ class AdminDashboardView(APIView):
                 "commissions_due_xof": sum(
                     c.net_xof for c in Commission.objects.filter(status=Commission.Status.DUE)
                 ),
-                "awaiting_seller_overdue": len(admin_indicators()["awaiting_seller"]),
+                "awaiting_seller_overdue": _awaiting_seller_overdue_count(),
                 "disputes_open": Dispute.objects.filter(status=Dispute.Status.OPEN).count(),
             }
         )
