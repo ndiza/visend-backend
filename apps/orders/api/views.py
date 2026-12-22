@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -17,7 +17,7 @@ from apps.orders.api.serializers import (
     SellerOrderDetailSerializer,
     SellerOrderSerializer,
 )
-from apps.orders.models import Order
+from apps.orders.models import Order, OrderStatusEvent
 from apps.orders.services import (
     SELLER_CHOICES,
     CustomerInfo,
@@ -36,6 +36,7 @@ class MissingChoiceSerializer(serializers.Serializer):
 
 _ERROR_STATUS = {
     "ordering_not_allowed": status.HTTP_403_FORBIDDEN,
+    "account_suspended": status.HTTP_403_FORBIDDEN,
     "insufficient_stock": status.HTTP_409_CONFLICT,
     "cancellation_not_allowed": status.HTTP_409_CONFLICT,
     "invalid_transition": status.HTTP_409_CONFLICT,
@@ -77,7 +78,12 @@ class SellerOrderViewSet(
         queryset = (
             Order.objects.filter(seller=self.request.user.seller_profile)
             .select_related("delivery_city", "commission")
-            .prefetch_related("items__product", "status_events")
+            .prefetch_related(
+                "items__product",
+                Prefetch(
+                    "status_events", queryset=OrderStatusEvent.objects.order_by("created_at", "id")
+                ),
+            )
             .order_by("-created_at", "-id")
         )
         wanted = self.request.query_params.get("status")

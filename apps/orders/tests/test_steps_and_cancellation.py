@@ -2,6 +2,7 @@
 
 import pytest
 
+from apps.accounts.models import SellerProfile
 from apps.catalog.models import Product
 from apps.inventory.models import StockMovement
 from apps.orders.models import Order
@@ -70,6 +71,29 @@ def test_dec65_the_seller_can_still_cancel_a_confirmed_order(
     transition(order, Order.Status.CONFIRMED, actor=admin_user)
 
     assert seller_client(seller).post(f"{URL}/{order.public_id}/cancel").status_code == 200
+
+
+def test_p03_a_suspended_seller_cannot_cancel_a_new_order(order, seller, seller_client):
+    """P-03, DEC-80, DEC-163 : un vendeur suspendu garde un historique en lecture seule ;
+    seul l'admin décide, au cas par cas, du sort des commandes en cours."""
+    seller.status = SellerProfile.Status.SUSPENDED
+    seller.save()
+
+    response = seller_client(seller).post(f"{URL}/{order.public_id}/cancel")
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "account_suspended"
+    order.refresh_from_db()
+    assert order.status == Order.Status.NEW
+
+
+def test_p03_a_suspended_seller_sees_can_cancel_false(order, seller, seller_client):
+    seller.status = SellerProfile.Status.SUSPENDED
+    seller.save()
+
+    response = seller_client(seller).get(f"{URL}/{order.public_id}")
+
+    assert response.json()["can_cancel"] is False
 
 
 def test_dec65_once_in_preparation_only_the_admin_can_cancel(

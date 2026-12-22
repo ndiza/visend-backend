@@ -341,9 +341,15 @@ def transition(order: Order, to_status: str, *, actor) -> Order:
 
 
 def cancel_order_by_seller(seller: SellerProfile, order: Order) -> Order:
-    """DEC-65 : annulation par le vendeur, tant que la commande est Nouvelle ou Confirmée."""
+    """DEC-65 : annulation par le vendeur, tant que la commande est Nouvelle ou Confirmée.
+
+    DEC-80, DEC-163 : un vendeur suspendu garde un historique en lecture seule ; seul
+    l'admin décide, au cas par cas, du sort des commandes en cours.
+    """
     if order.seller_id != seller.pk:
         raise OrderError("not_found", "Commande introuvable.")
+    if seller.status == SellerProfile.Status.SUSPENDED:
+        raise OrderError("account_suspended", "Votre compte est suspendu.")
     if order.status not in SELLER_CANCELLABLE:
         raise OrderError(
             "cancellation_not_allowed",
@@ -424,11 +430,16 @@ SELLER_CHOICES = ("send_rest", "cancel")
 
 
 def seller_missing_choice(seller: SellerProfile, order: Order, choice: str) -> Order:
-    """DEC-99 : le vendeur envoie le reste, ou annule toute la commande."""
+    """DEC-99 : le vendeur envoie le reste, ou annule toute la commande.
+
+    DEC-80, DEC-163 : même règle de lecture seule qu'à l'annulation pour un vendeur suspendu.
+    """
     from apps.audit.services import record
 
     if order.seller_id != seller.pk:
         raise OrderError("not_found", "Commande introuvable.")
+    if seller.status == SellerProfile.Status.SUSPENDED:
+        raise OrderError("account_suspended", "Votre compte est suspendu.")
     if choice not in SELLER_CHOICES:
         raise OrderError("invalid_choice", "Choix inconnu.")
     with transaction.atomic():

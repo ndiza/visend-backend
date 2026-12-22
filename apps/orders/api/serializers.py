@@ -1,7 +1,18 @@
 from rest_framework import serializers
 
+from apps.accounts.models import SellerProfile
 from apps.orders.models import Order, OrderItem
 from apps.orders.services import SELLER_CANCELLABLE
+
+
+def _requesting_seller_is_suspended(context) -> bool:
+    """DEC-80, DEC-163 : un vendeur suspendu ne peut plus annuler (lecture seule)."""
+    request = context.get("request")
+    if request is None:
+        return False
+    seller = getattr(request.user, "seller_profile", None)
+    return seller is not None and seller.status == SellerProfile.Status.SUSPENDED
+
 
 # DEC-48, DEC-64 : le libellé de l'étape « Livrée » dépend de la zone.
 _DELIVERED_LABELS = {True: "Livrée, en attente de remise", False: "Livrée, en attente de paiement"}
@@ -139,6 +150,8 @@ class SellerOrderSerializer(serializers.ModelSerializer):
         return status_label(order)
 
     def get_can_cancel(self, order) -> bool:
+        if _requesting_seller_is_suspended(self.context):
+            return False
         return order.status in SELLER_CANCELLABLE
 
     missing_choice_expected = serializers.SerializerMethodField()
@@ -210,6 +223,8 @@ class SellerOrderDetailSerializer(SellerOrderSerializer):
         }
 
     def get_history(self, order) -> list[dict]:
+        # P-06 : `.all()` (jamais `.order_by()`) pour rester sur la relation prefetchée,
+        # déjà triée par `Prefetch` dans les deux `get_queryset` (vendeur et admin).
         return [
             {
                 "from": e.from_status,
@@ -217,5 +232,5 @@ class SellerOrderDetailSerializer(SellerOrderSerializer):
                 "label": label_for(e.to_status, order.is_dakar),
                 "at": e.created_at,
             }
-            for e in order.status_events.order_by("created_at", "id")
+            for e in order.status_events.all()
         ]
