@@ -34,6 +34,31 @@ ACTION_LABELS = {
     "product.stock_adjusted": "Stock corrigé",
     "product.media_added": "Média ajouté",
     "product.media_removed": "Média retiré",
+    "product.media_moved": "Ordre des médias modifié",
+    # DEC-183 : « Livrée et payée », en un clic (employé ou admin).
+    "order.quick_settled": "Commande livrée et payée",
+    "staff.created": "Employé ajouté",
+    "staff.deactivated": "Employé désactivé",
+    "staff.reactivated": "Employé réactivé",
+    "appeal.submitted": "Contestation de suspension envoyée",
+    "appeal.answered": "Réponse à la contestation",
+    "appeal.auto_lifted": "Suspension levée après la contestation",
+    "appeal.notify_failed": "Alerte de contestation non envoyée",
+    "payout_account.set": "Compte de versement enregistré",
+    "payout_account.changed": "Compte de versement modifié",
+    "payout_account.locked": "Changement de compte de versement verrouillé",
+    "payout_account.alert_failed": "Alerte de compte de versement non envoyée",
+    "payout_account.password_failed": "Mot de passe refusé (changement de compte de versement)",
+    "payout_account.code_sent": "Code de confirmation envoyé (compte de versement)",
+    "payout_account.code_failed": "Code de confirmation refusé (compte de versement)",
+    "zone.updated": "Tarif de zone modifié",
+    "subscription.level_changed": "Changement de niveau d'abonnement",
+    "subscription.paid_online": "Abonnement payé en ligne",
+    "subscription.manual_review_alert_failed": "Alerte de vérification manuelle non envoyée",
+    "subscription.fee_rate_alert_failed": "Alerte de taux de frais non envoyée",
+    "subscription.moneyfusion_fee_rate_too_low": "Taux de frais MoneyFusion trop bas",
+    "subscription.upgrade_paid_too_late": "Montée de niveau payée hors délai",
+    "subscription.quote_stale_cancelled": "Devis d'abonnement périmé annulé",
 }
 
 
@@ -68,6 +93,8 @@ CATEGORIES = {
     "money": [
         "order.cash_remitted",
         "order.mobile_payment_confirmed",
+        # DEC-183 : « Livrée et payée » encaisse aussi de l'argent (espèces ou mobile money).
+        "order.quick_settled",
         "payout.",
         "subscription.",
         "settings.receiving_accounts.",
