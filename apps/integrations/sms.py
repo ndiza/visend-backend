@@ -28,7 +28,7 @@ class DisabledSmsSender:
     """Production tant que PD-45 n'est pas tranchée : tout envoi est refusé."""
 
     def send(self, phone: str, message: str) -> None:
-        raise SmsUnavailableError("Aucun prestataire SMS n'est configuré (PD-45).")
+        raise SmsUnavailableError("Aucun prestataire SMS n'est configuré.")
 
 
 _BACKENDS = {"console": ConsoleSmsSender, "disabled": DisabledSmsSender}

@@ -212,7 +212,7 @@ EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND") or (
     else "django.core.mail.backends.console.EmailBackend"
 )
 DEFAULT_FROM_EMAIL = os.environ.get(
-    "DEFAULT_FROM_EMAIL", "Access Digital Groupe <no-reply@visend.local>"
+    "DEFAULT_FROM_EMAIL", "Access Digital Groupe <no-reply@accessdigitalgroupe.com>"
 )
 # Adresse du site, pour les liens envoyés par e-mail.
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173").rstrip("/")

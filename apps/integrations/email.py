@@ -17,6 +17,10 @@ from django.template.loader import render_to_string
 logger = logging.getLogger("visend.email")
 
 BRAND_NAME = "Access Digital Groupe"
+# Pied de page (E2, E3 : rapport marque du 22/12/2026). Même adresse que les pages publiques
+# (visend-frontend/src/features/public/legalContent.tsx) : pas une règle métier, une constante
+# de présentation.
+CONTACT_EMAIL = "contact@accessdigitalgroupe.com"
 
 
 def send_action_email(
@@ -44,6 +48,7 @@ def send_action_email(
         body.append("\n".join([steps_title, *(f"{i}. {s}" for i, s in enumerate(steps, 1))]))
     text = f"{greeting}\n\n" + "\n\n".join(body) + f"\n\n{link}\n\n{outro}"
     message = EmailMultiAlternatives(subject, text, settings.DEFAULT_FROM_EMAIL, [to])
+    support_whatsapp = settings.SUPPORT_WHATSAPP_NUMBER
     html = render_to_string(  # échappement automatique des textes et du lien
         "emails/action.html",
         {
@@ -56,6 +61,10 @@ def send_action_email(
             "paragraphs": paragraphs,
             "steps": steps,
             "steps_title": steps_title,
+            "frontend_url": settings.FRONTEND_URL,
+            "contact_email": CONTACT_EMAIL,
+            "site_domain": "accessdigitalgroupe.com",
+            "support_whatsapp": f"+{support_whatsapp}" if support_whatsapp else "",
         },
     )
     message.attach_alternative(html, "text/html")
