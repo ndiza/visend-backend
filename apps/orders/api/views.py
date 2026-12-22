@@ -17,7 +17,7 @@ from apps.orders.api.serializers import (
     SellerOrderDetailSerializer,
     SellerOrderSerializer,
 )
-from apps.orders.models import Order, OrderStatusEvent
+from apps.orders.models import Order, OrderStatusEvent, strip_order_code_prefix
 from apps.orders.services import (
     SELLER_CHOICES,
     CustomerInfo,
@@ -93,8 +93,8 @@ class SellerOrderViewSet(
         if search:
             digits = "".join(c for c in search if c.isdigit())
             match = Q(customer_name__icontains=search)
-            code = search.upper().removeprefix("VS-").removeprefix("VS")
-            if len(code) >= 4:  # code de commande (DEC-98), avec ou sans « VS- »
+            code = strip_order_code_prefix(search)
+            if len(code) >= 4:  # code de commande (DEC-98), avec ou sans « AD- » / « VS- »
                 match |= Q(code__icontains=code)
             if len(digits) >= 4:  # un bout de numéro suffit : « 4567 » retrouve +221761234567
                 match |= Q(customer_phone__contains=digits) | Q(customer_phone_2__contains=digits)

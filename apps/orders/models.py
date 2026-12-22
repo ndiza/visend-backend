@@ -11,10 +11,27 @@ from apps.logistics.models import DeliveryCity
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
 
+# DEC-185 : préfixe « AD- » (Access Digital) pour les nouvelles commandes ; les anciennes
+# gardent « VS- ». La recherche accepte les deux.
+ORDER_CODE_PREFIXES = ("AD", "VS")
+
+
 def new_order_code() -> str:
     import secrets
 
-    return "VS-" + "".join(secrets.choice(CODE_ALPHABET) for _ in range(6))
+    return "AD-" + "".join(secrets.choice(CODE_ALPHABET) for _ in range(6))
+
+
+def strip_order_code_prefix(search: str) -> str:
+    """« ad-7k2m », « VS7K2M » ou « 7k2m » → « 7K2M » (recherche par code, DEC-98)."""
+    code = search.upper()
+    for prefix in ORDER_CODE_PREFIXES:
+        if code.startswith(prefix + "-"):
+            return code[len(prefix) + 1 :]
+    for prefix in ORDER_CODE_PREFIXES:
+        if code.startswith(prefix):
+            return code[len(prefix) :]
+    return code
 
 
 class Order(PublicIdModel, TimeStampedModel):
