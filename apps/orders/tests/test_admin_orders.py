@@ -68,6 +68,26 @@ def test_filters_by_zone_and_status(admin_client, make_order, thies):
     assert [r["id"] for r in body["results"]] == [str(outside.public_id)]
 
 
+def test_p02_a_malformed_seller_filter_returns_an_empty_list_not_a_500(admin_client, make_order):
+    """P-02 : `?seller=` qui n'est pas un UUID doit renvoyer une liste vide, comme pour
+    `category` sur `admin/products` (catalog/api/admin_views.py), jamais une 500."""
+    make_order()
+
+    response = admin_client.get(f"{URL}?seller=zz")
+
+    assert response.status_code == 200
+    assert response.json()["results"] == []
+
+
+def test_filters_by_seller_with_a_valid_identifier(admin_client, make_order):
+    order = make_order()
+
+    response = admin_client.get(f"{URL}?seller={order.seller.public_id}")
+
+    assert response.status_code == 200
+    assert [r["id"] for r in response.json()["results"]] == [str(order.public_id)]
+
+
 def test_dec64_confirm_prepare_and_ship_with_a_carrier(admin_client, make_order, thies):
     order = make_order(city=thies)
     _step(admin_client, order, to_status="confirmed")
@@ -94,6 +114,8 @@ def test_dec52_shipping_requires_a_carrier(admin_client, make_order):
     response = _step(admin_client, order, to_status="shipping")
 
     assert response.json()["error"]["code"] == "carrier_required"
+    # P-10 (rapport marque) : aucun code interne (DEC-xx) affiché à l'écran.
+    assert "DEC-" not in response.json()["error"]["message"]
 
 
 def test_a_refused_step_does_not_record_the_carrier(admin_client, make_order):
@@ -137,3 +159,25 @@ def test_a_seller_cannot_use_the_admin_order_routes(
     assert _step(client, order, to_status="confirmed").status_code == 403
     order.refresh_from_db()
     assert order.status == "new"
+
+
+def test_p06_the_query_count_does_not_grow_with_the_number_of_orders(
+    admin_client, make_order, django_assert_max_num_queries
+):
+    """P-06 (relecture, 22/12) : 67 requêtes étaient mesurées pour 20 lignes. Avec
+    `select_related`/`Prefetch`, le nombre de requêtes doit rester borné, qu'il y ait 2 ou
+    10 commandes dans la page (`page_size` couvre les deux)."""
+    for _ in range(2):
+        make_order()
+    with django_assert_max_num_queries(20) as few:
+        admin_client.get(f"{URL}?page_size=20")
+    few_count = len(few.captured_queries)
+
+    for _ in range(8):
+        make_order()
+    with django_assert_max_num_queries(20) as many:
+        response = admin_client.get(f"{URL}?page_size=20")
+    many_count = len(many.captured_queries)
+
+    assert response.json()["count"] == 10
+    assert many_count == few_count

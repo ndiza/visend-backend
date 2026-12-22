@@ -4,10 +4,11 @@ Ici : confirmer, préparer, expédier (choix du livreur ou du transporteur), ann
 l'encaissement et les paiements passent par les écrans de livraison (étape A4b).
 """
 
+import uuid
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import F, Prefetch, Q
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import mixins, serializers, viewsets
@@ -20,7 +21,7 @@ from apps.audit.selectors import journal_for
 from apps.audit.services import record
 from apps.core.exceptions import error_response
 from apps.core.permissions import IsAdminRole, IsTeam
-from apps.logistics.models import DeliveryAttempt
+from apps.logistics.models import DeliveryAttempt, MobilePayment
 from apps.logistics.services import (
     confirm_cash_remittance,
     confirm_mobile_payment,
@@ -31,7 +32,7 @@ from apps.logistics.services import (
 )
 from apps.orders.api.serializers import SellerOrderDetailSerializer, label_for
 from apps.orders.api.views import _order_error
-from apps.orders.models import Order
+from apps.orders.models import Order, OrderStatusEvent
 from apps.orders.services import (
     ALLOWED_TRANSITIONS,
     OrderError,
@@ -135,6 +136,8 @@ class AdminOrderSerializer(SellerOrderDetailSerializer):
         return sorted(ALLOWED_TRANSITIONS[order.status] & ADMIN_STEPS)
 
     def get_payments(self, order) -> list[dict]:
+        # P-06 : `.all()` (jamais `.order_by()`) pour rester sur la relation prefetchée
+        # (déjà triée par `Prefetch` dans `get_queryset`), sinon une requête part par ligne.
         return [
             {
                 "amount_xof": p.amount_xof,
@@ -142,7 +145,7 @@ class AdminOrderSerializer(SellerOrderDetailSerializer):
                 "reference": p.provider_reference,
                 "confirmed_at": p.confirmed_at,
             }
-            for p in order.mobile_payments.order_by("created_at")
+            for p in order.mobile_payments.all()
         ]
 
 
@@ -235,9 +238,19 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
     lookup_value_converter = "uuid"
 
     def get_queryset(self):
+        # P-06 (relecture, 22/12) : évite une requête par commande pour l'historique, la
+        # commission et les paiements (67 requêtes pour 20 lignes). `Prefetch` avec l'ordre
+        # déjà posé ici : le sérialiseur doit lire `.all()`, jamais `.order_by(...)` sur ces
+        # relations, sinon Django relance une requête et ignore le cache de prefetch.
         queryset = (
-            Order.objects.select_related("seller", "delivery_city", "cash_remittance")
-            .prefetch_related("items__product", "status_events")
+            Order.objects.select_related("seller", "delivery_city", "cash_remittance", "commission")
+            .prefetch_related(
+                "items__product",
+                Prefetch(
+                    "status_events", queryset=OrderStatusEvent.objects.order_by("created_at", "id")
+                ),
+                Prefetch("mobile_payments", queryset=MobilePayment.objects.order_by("created_at")),
+            )
             .order_by("created_at", "id")  # file de travail : les plus anciennes d'abord
         )
         params = self.request.query_params
@@ -246,7 +259,10 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
         if params.get("zone") in ("dakar", "outside"):
             queryset = queryset.filter(is_dakar=params["zone"] == "dakar")
         if params.get("seller"):
-            queryset = queryset.filter(seller__public_id=params["seller"])
+            seller_id = _uuid_or_none(params["seller"])
+            queryset = (
+                queryset.filter(seller__public_id=seller_id) if seller_id else queryset.none()
+            )
         if params.get("carrier"):
             queryset = queryset.filter(carrier_name=params["carrier"])
         search = params.get("search", "").strip()
@@ -289,8 +305,7 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
                 request,
                 400,
                 "carrier_required",
-                "Choisissez le livreur Access Digital Groupe"
-                " ou un transporteur extérieur (DEC-52).",
+                "Choisissez le livreur Access Digital Groupe ou un transporteur extérieur.",
             )
         try:
             # Une seule transaction : si l'étape est refusée, le transporteur n'est pas enregistré.
@@ -484,3 +499,11 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
             "order.mobile_payment_confirmed",
             **payload.validated_data,
         )
+
+
+def _uuid_or_none(value: str):
+    """Un identifiant mal formé ne doit pas provoquer d'erreur 500 (P-02) : il ne trouve rien."""
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
