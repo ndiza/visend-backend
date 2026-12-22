@@ -215,6 +215,49 @@ def test_dec108_purchase_price_is_required_on_create_and_update(admin):
     assert zero.status_code == 400
 
 
+def test_p01_a_price_of_zero_is_refused_with_a_clear_400_on_create(admin):
+    """P-01 : la base refuse 0 (product_price_positive) ; le serveur doit refuser avant,
+    avec un message clair, plutôt que de laisser remonter une IntegrityError (500)."""
+    payload = {**PRODUCT, "price_xof": 0}
+
+    response = admin.post(URL, payload, format="json")
+
+    assert response.status_code == 400
+    assert "price_xof" in response.json()["error"]["details"]
+    assert not Product.objects.exists()
+
+
+def test_p01_a_commission_of_zero_is_refused_with_a_clear_400_on_create(admin):
+    payload = {**PRODUCT, "commission_xof": 0}
+
+    response = admin.post(URL, payload, format="json")
+
+    assert response.status_code == 400
+    assert "commission_xof" in response.json()["error"]["details"]
+    assert not Product.objects.exists()
+
+
+def test_p01_a_price_or_commission_of_zero_is_refused_on_update(admin, created):
+    zero_price = admin.patch(f"{URL}/{created['id']}", {"price_xof": 0}, format="json")
+    assert zero_price.status_code == 400
+    assert "price_xof" in zero_price.json()["error"]["details"]
+
+    zero_commission = admin.patch(f"{URL}/{created['id']}", {"commission_xof": 0}, format="json")
+    assert zero_commission.status_code == 400
+    assert "commission_xof" in zero_commission.json()["error"]["details"]
+
+    assert Product.objects.get().price_xof == PRODUCT["price_xof"]
+    assert Product.objects.get().commission_xof == PRODUCT["commission_xof"]
+
+
+def test_p01_a_negative_price_or_commission_is_also_refused(admin):
+    response = admin.post(URL, {**PRODUCT, "price_xof": -1}, format="json")
+    assert response.status_code == 400
+
+    response = admin.post(URL, {**PRODUCT, "commission_xof": -1}, format="json")
+    assert response.status_code == 400
+
+
 def test_L1_B_04_in_public_preview_sent_by_the_admin_has_no_effect(admin, created):
     """DEC-164 : `in_public_preview` est retiré du serializer admin ; un envoi est ignoré
     sans erreur bloquante et sans effet sur le produit ni sur la page publique."""

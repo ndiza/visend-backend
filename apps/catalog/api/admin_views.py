@@ -110,6 +110,13 @@ class AdminProductSerializer(serializers.ModelSerializer):
             "visible_from_level",
         ]
         read_only_fields = ["stock_available", "created_at", "updated_at"]
+        # ADR-0005 : la base refuse un montant à 0 (product_price_positive,
+        # product_commission_positive). On le refuse dès la validation (400 clair)
+        # plutôt que de laisser remonter une IntegrityError (500).
+        extra_kwargs = {
+            "price_xof": {"min_value": 1},
+            "commission_xof": {"min_value": 1},
+        }
 
     def get_visible_from_level(self, product) -> int | None:
         """Même règle que le catalogue vendeur (DEC-136)."""
