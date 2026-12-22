@@ -37,5 +37,5 @@ def test_a_negative_rate_is_an_error():
 
 @override_settings(MONEYFUSION_FEE_BASIS_POINTS=10_000)
 def test_a_rate_meant_as_a_percentage_is_caught():
-    """Faute de réglage plausible : 10 000 entré en pensant régler « 100 % ». """
+    """Faute de réglage plausible : 10 000 entré en pensant régler « 100 % »."""
     assert "visend.E001" in _ids()

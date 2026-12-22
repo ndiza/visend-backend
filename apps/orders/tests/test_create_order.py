@@ -149,7 +149,21 @@ def test_an_inactive_city_is_refused(client, watch, thies):
     assert response.json()["error"]["code"] == "unknown_city"
 
 
-@pytest.mark.parametrize("missing", ["name", "phone", "address", "landmark"])
+@pytest.mark.parametrize("landmark", [None, ""])
+def test_dec181_the_landmark_is_optional(client, watch, dakar, landmark):
+    payload = _payload(dakar, (watch, 1))
+    if landmark is None:
+        del payload["customer"]["landmark"]
+    else:
+        payload["customer"]["landmark"] = landmark
+
+    response = client.post(URL, payload, format="json")
+
+    assert response.status_code == 201
+    assert Order.objects.get().customer_landmark == ""
+
+
+@pytest.mark.parametrize("missing", ["name", "phone", "address"])
 def test_dec67_mandatory_customer_fields(client, watch, dakar, missing):
     payload = _payload(dakar, (watch, 1))
     del payload["customer"][missing]

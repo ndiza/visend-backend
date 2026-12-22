@@ -26,12 +26,13 @@ class OrderLineInputSerializer(serializers.Serializer):
 
 
 class CustomerInputSerializer(serializers.Serializer):
-    """Client final (DEC-67) : 5 champs obligatoires, 3 facultatifs."""
+    """Client final (DEC-67) : 4 champs obligatoires, 4 facultatifs (DEC-181)."""
 
     name = serializers.CharField(max_length=150)
     phone = serializers.CharField(max_length=20)
     address = serializers.CharField(max_length=255)
-    landmark = serializers.CharField(max_length=255)
+    # DEC-181 : facultatif.
+    landmark = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
     phone_2 = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
     comment = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="")
     preferred_delivery_slot = serializers.CharField(

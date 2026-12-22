@@ -20,8 +20,6 @@ DEC-165) : le même calcul de période et de prix que le paiement en ligne s'app
 Tout est journalisé (DEC-97).
 """
 
-from datetime import timedelta
-
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -52,21 +50,6 @@ class SubscriptionError(Exception):
         self.details = details or {}
 
 
-# DEC-166 (PD-64, choix C) : fenêtre pendant laquelle un paiement en ligne en attente bloque
-# tout nouveau paiement du même vendeur. Même durée que la relecture chez SasPay : au-delà,
-# le paiement n'est plus relu et ne doit pas bloquer le vendeur indéfiniment.
-PENDING_PAYMENT_WINDOW = timedelta(days=2)
-
-
-def has_pending_payment(seller: SellerProfile, now) -> bool:
-    """Vrai si le vendeur a un paiement d'abonnement en attente (récent)."""
-    return SubscriptionPayment.objects.filter(
-        subscription__seller=seller,
-        status=SubscriptionPayment.Status.PENDING,
-        created_at__gte=now - PENDING_PAYMENT_WINDOW,
-    ).exists()
-
-
 def activate_subscription(
     seller: SellerProfile,
     *,
@@ -93,13 +76,8 @@ def activate_subscription(
 
     now = timezone.now()
     with transaction.atomic():
+        # DEC-182 : un paiement en ligne resté en attente ne bloque plus l'activation admin.
         seller = SellerProfile.objects.select_for_update().get(pk=seller.pk)
-        if has_pending_payment(seller, now):
-            raise SubscriptionError(
-                "payment_pending",
-                "Ce vendeur a un paiement en ligne en attente. Attendez qu'il soit confirmé "
-                "ou expiré avant d'activer un abonnement.",
-            )
         current = last_paid_subscription(seller, now)
         # DEC-168 : « en cours » pour décider si ce niveau est une montée ou une descente —
         # pas pendant la grâce (comme le devis et le paiement en ligne).

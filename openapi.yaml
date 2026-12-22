@@ -5033,7 +5033,7 @@ components:
       - unread
     CustomerInput:
       type: object
-      description: 'Client final (DEC-67) : 5 champs obligatoires, 3 facultatifs.'
+      description: 'Client final (DEC-67) : 4 champs obligatoires, 4 facultatifs (DEC-181).'
       properties:
         name:
           type: string
@@ -5046,6 +5046,7 @@ components:
           maxLength: 255
         landmark:
           type: string
+          default: ''
           maxLength: 255
         phone_2:
           type: string
@@ -5061,7 +5062,6 @@ components:
           maxLength: 100
       required:
       - address
-      - landmark
       - name
       - phone
     CustomerReturn:

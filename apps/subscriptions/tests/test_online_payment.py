@@ -262,21 +262,16 @@ def test_B1_a_stale_renewal_quote_does_not_erase_a_meanwhile_confirmed_upgrade(
     assert pending.quoted_kind == "renew"
     assert pending.quoted_current_level == 2
 
-    # DEC-166 (choix C) bloque désormais ce croisement à l'admin. Le cas reste possible pour un
-    # paiement ouvert avant la mise en ligne de DEC-166 : on contourne le blocage pour vérifier
-    # que le filet de sécurité B1 tient toujours.
-    from unittest import mock
-
-    with mock.patch("apps.subscriptions.services.has_pending_payment", return_value=False):
-        upgraded = activate_subscription(
-            approved_seller,
-            admin=admin_user,
-            level=3,
-            months=1,
-            start="upgrade",
-            method="wave",
-            reference="WV-MEANTIME",
-        )
+    # DEC-182 : un paiement en ligne resté en attente ne bloque plus l'activation admin.
+    upgraded = activate_subscription(
+        approved_seller,
+        admin=admin_user,
+        level=3,
+        months=1,
+        start="upgrade",
+        method="wave",
+        reference="WV-MEANTIME",
+    )
 
     _notify(_paid(payment.provider_reference, amount=payment.amount_xof, event="evt-stale"))
 
@@ -446,18 +441,16 @@ def test_B3_12_12_an_upgrade_quote_followed_by_a_scheduled_downgrade_is_not_unde
     assert 0 < quoted_amount < SubscriptionPlan.objects.get(level=4).price_xof
 
     # Pendant que le lien de paiement attend, l'admin programme une descente au Niveau 2.
-    from unittest import mock
-
-    with mock.patch("apps.subscriptions.services.has_pending_payment", return_value=False):
-        activate_subscription(
-            approved_seller,
-            admin=admin_user,
-            level=2,
-            months=1,
-            start="after_current",
-            method="wave",
-            reference="WV-DOWN-MEANTIME",
-        )
+    # DEC-182 : un paiement en ligne resté en attente ne bloque plus l'activation admin.
+    activate_subscription(
+        approved_seller,
+        admin=admin_user,
+        level=2,
+        months=1,
+        start="after_current",
+        method="wave",
+        reference="WV-DOWN-MEANTIME",
+    )
 
     _notify(_paid(payment.provider_reference, amount=quoted_amount, event="evt-underpaid"))
 

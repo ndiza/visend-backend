@@ -61,12 +61,13 @@ def both_providers(settings, monkeypatch):
 
 
 @pytest.mark.django_db
-def test_an_old_saspay_pending_payment_is_closed_and_a_new_moneyfusion_payment_is_allowed(
+def test_dec182_a_new_moneyfusion_payment_is_allowed_while_an_old_saspay_payment_is_abandoned(
     settings, approved_seller, seller_client, both_providers
 ):
-    """SasPay actif au moment du premier paiement (laissé en attente), puis `PAYMENT_PROVIDER`
-    passe à MoneyFusion : le vendeur doit pouvoir payer, et l'ancien paiement SasPay expiré
-    doit se clôturer tout seul à cette occasion (DEC-166)."""
+    """DEC-182 : un paiement abandonné ne bloque jamais. SasPay actif au moment du premier
+    paiement (laissé en attente, jamais payé), puis `PAYMENT_PROVIDER` passe à MoneyFusion : le
+    vendeur peut payer tout de suite, sans attendre la relecture de l'ancien paiement (qui
+    reste en attente jusqu'à la commande planifiée ou l'ouverture de « Mon abonnement »)."""
     settings.PAYMENT_PROVIDER = "saspay"
     client = seller_client(approved_seller)
     first = client.post(CHECKOUT, {"level": 1}, format="json")
@@ -81,19 +82,18 @@ def test_an_old_saspay_pending_payment_is_closed_and_a_new_moneyfusion_payment_i
     second = client.post(CHECKOUT, {"level": 1}, format="json")
 
     assert second.status_code == 201
-    first_payment.refresh_from_db()
-    assert first_payment.status == "failed"
-    assert Subscription.objects.get(pk=first_payment.subscription_id).status == "cancelled"
     assert len(both_providers["moneyfusion_created"]) == 1
+    first_payment.refresh_from_db()
+    assert first_payment.status == "pending"  # pas relu à cette occasion : relu ailleurs
 
 
 @pytest.mark.django_db
-def test_a_saspay_payment_still_open_blocks_a_new_moneyfusion_payment(
+def test_dec182_a_saspay_payment_still_open_no_longer_blocks_a_new_moneyfusion_payment(
     settings, approved_seller, seller_client, both_providers
 ):
-    """DEC-166 inchangé : si le paiement SasPay laissé en attente est encore ouvert chez
-    SasPay (ni payé, ni expiré, ni annulé), il bloque toujours un nouveau paiement, même après
-    le passage à MoneyFusion."""
+    """DEC-182 (remplace DEC-166) : même si le paiement SasPay laissé en attente est encore
+    ouvert chez SasPay (ni payé, ni expiré, ni annulé), un nouveau paiement est accepté sans
+    attendre, même après le passage à MoneyFusion."""
     settings.PAYMENT_PROVIDER = "saspay"
     client = seller_client(approved_seller)
     assert client.post(CHECKOUT, {"level": 1}, format="json").status_code == 201
@@ -101,9 +101,8 @@ def test_a_saspay_payment_still_open_blocks_a_new_moneyfusion_payment(
     settings.PAYMENT_PROVIDER = "moneyfusion"
     second = client.post(CHECKOUT, {"level": 1}, format="json")
 
-    assert second.status_code == 409
-    assert second.json()["error"]["code"] == "payment_pending"
-    assert len(both_providers["moneyfusion_created"]) == 0
+    assert second.status_code == 201
+    assert len(both_providers["moneyfusion_created"]) == 1
 
 
 @pytest.mark.django_db

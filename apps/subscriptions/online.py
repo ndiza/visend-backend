@@ -29,13 +29,17 @@ Bictorys restent branchés en réserve, inactifs.
      niveau confirmée pendant que ce lien de paiement attendait), et que le calcul à jour
      remplacerait une période que le devis n'annonçait pas, rien n'est remplacé : l'argent est
      pris, la demande est annulée, l'admin est prévenu (même schéma que `upgrade_too_late`).
-   - Incident du 14/12/2026 : un changement de `PAYMENT_PROVIDER` ne doit jamais laisser un
-     paiement en attente de l'ancien prestataire sans relecture (sinon DEC-166 bloque le
-     vendeur indéfiniment). `reconcile_pending_payments` relit donc CHAQUE prestataire
-     configuré (SasPay et/ou MoneyFusion), pas seulement celui actif : `start_checkout` (avant
-     de refuser pour DEC-166), la commande planifiée `reconcile_saspay_payments` et la
-     synchronisation vendeur (`POST /seller/subscriptions/sync`) s'appuient dessus. Bictorys
-     n'est pas concerné (webhook, jamais relu).
+   - `reconcile_pending_payments` relit CHAQUE prestataire configuré (SasPay et/ou
+     MoneyFusion), pas seulement celui actif (incident du 14/12/2026 : un changement de
+     `PAYMENT_PROVIDER` ne doit jamais laisser un paiement en attente de l'ancien prestataire
+     sans relecture) : la commande planifiée `reconcile_saspay_payments` (toutes les 5
+     minutes) et la synchronisation vendeur (`POST /seller/subscriptions/sync`, à l'ouverture
+     de « Mon abonnement ») s'appuient dessus. Bictorys n'est pas concerné (webhook, jamais
+     relu).
+   - DEC-182 (remplace DEC-166) : un paiement abandonné ne bloque jamais un nouveau paiement,
+     côté vendeur comme côté admin. Si un ancien paiement abandonné finit malgré tout par être
+     payé, `_quote_is_stale` décide s'il est encore activable (ex. renouvellement au même
+     niveau, mois enchaîné) ou mis de côté pour l'admin (`_notify_payment_needs_manual_review`).
 Le retour du navigateur n'active jamais rien (il peut être falsifié).
 """
 
@@ -60,7 +64,7 @@ from apps.subscriptions.periods import (
     plan_period,
     quote,
 )
-from apps.subscriptions.services import SubscriptionError, has_pending_payment
+from apps.subscriptions.services import SubscriptionError
 from apps.subscriptions.welcome import schedule_welcome_email
 
 PROVIDER = "bictorys"  # nom historique, gardé pour les paiements Bictorys
@@ -110,26 +114,14 @@ def start_checkout(seller: SellerProfile, level: int) -> str:
             "online_payment_unavailable", "Le paiement en ligne n'est pas encore disponible."
         )
     now = timezone.now()
-    if has_pending_payment(seller, now):
-        # DEC-166 : relit d'abord chez chaque prestataire configuré (pas seulement le
-        # prestataire actif — un paiement « en attente » laissé par un ancien prestataire,
-        # après un changement de PAYMENT_PROVIDER, doit pouvoir se clôturer ou s'activer, sinon
-        # il bloque indéfiniment le vendeur). Appel réseau hors transaction.
-        reconcile_pending_payments(seller)
     offer = quote(seller, plan, now)
     if offer.amount_due_xof <= 0:
         raise SubscriptionError("unknown_level", "Ce changement de niveau n'est pas possible.")
     reference = str(uuid.uuid4())
+    # DEC-182 : un paiement abandonné ne bloque jamais un nouveau paiement ; le vendeur peut
+    # avoir plusieurs abonnements « en attente » en même temps (chacun relu séparément, un
+    # seul pourra s'activer : ``_quote_is_stale`` écarte les autres à la confirmation).
     with transaction.atomic():
-        # DEC-166 (PD-64, choix C) : un seul paiement en attente à la fois par vendeur. Le
-        # verrou sur le vendeur empêche deux demandes simultanées de passer toutes les deux.
-        SellerProfile.objects.select_for_update().filter(pk=seller.pk).first()
-        if has_pending_payment(seller, now):
-            raise SubscriptionError(
-                "payment_pending",
-                "Un paiement d'abonnement est déjà en cours. Terminez-le sur la page de "
-                "paiement ou attendez son expiration avant d'en lancer un autre.",
-            )
         subscription = Subscription.objects.create(
             seller=seller,
             plan=plan,

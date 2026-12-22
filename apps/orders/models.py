@@ -57,7 +57,8 @@ class Order(PublicIdModel, TimeStampedModel):
     customer_phone = models.CharField(max_length=20)
     customer_phone_2 = models.CharField(max_length=20, blank=True)
     customer_address = models.CharField(max_length=255)
-    customer_landmark = models.CharField(max_length=255)
+    # DEC-181 : facultatif.
+    customer_landmark = models.CharField(max_length=255, blank=True)
     customer_comment = models.TextField(blank=True)
     preferred_delivery_slot = models.CharField(max_length=100, blank=True)
 
