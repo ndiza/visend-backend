@@ -101,6 +101,34 @@ def _link(body: str) -> str:
     return next(word for word in body.split() if "/mot-de-passe/nouveau?" in word)
 
 
+def test_b13_the_invitation_link_is_refused_once_the_employee_is_deactivated(admin):
+    """B-13 (rapport admin, 22/12) : le lien choisi-mot-de-passe d'un employé désactivé
+    entre-temps doit être refusé, pas seulement la connexion qui suit."""
+    created = admin.post(
+        STAFF_API, {"full_name": "Awa", "email": "awa@example.com"}, format="json"
+    ).json()
+    link = urlparse(_link(mail.outbox[0].body))
+    query = parse_qs(link.query)
+    admin.post(f"{STAFF_API}/{created['id']}/active", {"is_active": False}, format="json")
+
+    client = APIClient()
+    reset = client.post(
+        "/api/v1/auth/password/reset",
+        {
+            "uid": query["uid"][0],
+            "token": query["jeton"][0],
+            "password": "Nouveau-mdp-2026!",
+            "password_confirm": "Nouveau-mdp-2026!",
+        },
+        format="json",
+    )
+
+    assert reset.status_code == 400
+    assert reset.json()["error"]["code"] == "invalid_token"
+    user = get_user_model().objects.get(email="awa@example.com")
+    assert not user.has_usable_password()
+
+
 def test_a_deactivated_employee_can_no_longer_work_nor_log_in(admin, staff, staff_user):
     response = admin.post(
         f"{STAFF_API}/{staff_user.public_id}/active", {"is_active": False}, format="json"

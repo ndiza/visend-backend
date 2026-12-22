@@ -207,6 +207,11 @@ def reset_password(uid: str, token: str, password: str):
         raise AccountError("invalid_token", "Lien invalide ou expiré.") from exc
     if not default_token_generator.check_token(user, token):
         raise AccountError("invalid_token", "Lien invalide ou expiré.")
+    # B-13 (rapport admin, 22/12) : un employé désactivé entre-temps ne doit plus pouvoir
+    # utiliser son lien d'invitation (ou de remise à zéro) — le jeton Django ne dépend pas
+    # de `is_active`.
+    if not user.is_active:
+        raise AccountError("invalid_token", "Lien invalide ou expiré.")
     validate_password(password, user=user)  # lève ValidationError, traitée par l'API
     user.set_password(password)
     user.save(update_fields=["password"])
@@ -270,11 +275,13 @@ def _hash_payout_code(seller_id: int, request_id: int, code: str) -> str:
 
 def _send_payout_code_email(seller: SellerProfile, code: str) -> bool:
     minutes = max(1, settings.PAYOUT_CODE_TTL_SECONDS // 60)
-    first_name = (seller.full_name or "").split(" ")[0] or "Bonjour"
+    # E6 (rapport marque) : sans prénom, la salutation reste « Bonjour, » (pas « Bonjour
+    # Bonjour, »).
+    first_name = (seller.full_name or "").strip().split(" ")[0]
     return send_action_email(
         to=seller.user.email,
         subject="Code de confirmation : changement de compte de versement",
-        greeting=f"Bonjour {first_name},",
+        greeting=f"Bonjour {first_name}," if first_name else "Bonjour,",
         intro=f"Voici votre code de confirmation pour changer votre compte de versement : "
         f"{code}. Il est valable {minutes} minutes.",
         action_label="Ouvrir mon compte",

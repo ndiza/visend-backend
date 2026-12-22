@@ -185,6 +185,20 @@ def test_L3_B_04_the_right_password_sends_a_6_digit_code(with_existing_account):
 
 
 @pytest.mark.django_db
+def test_e6_a_blank_full_name_greets_without_doubling_bonjour(with_existing_account):
+    """E6 (rapport marque, 22/12) : sans prénom, la salutation reste « Bonjour, », jamais
+    « Bonjour Bonjour, »."""
+    with_existing_account.full_name = ""
+    with_existing_account.save()
+    client = _client(with_existing_account)
+
+    client.post(CHANGE, {**NEW, "password": PASSWORD}, format="json")
+
+    assert "Bonjour Bonjour" not in mail.outbox[0].body
+    assert "Bonjour," in mail.outbox[0].body
+
+
+@pytest.mark.django_db
 def test_L3_B_05_confirming_with_the_right_code_replaces_the_account(with_existing_account):
     client = _client(with_existing_account)
     client.post(CHANGE, {**NEW, "password": PASSWORD}, format="json")
