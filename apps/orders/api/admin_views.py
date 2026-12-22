@@ -166,6 +166,25 @@ class MobilePaymentSerializer(serializers.Serializer):
     amount_xof = serializers.IntegerField(min_value=1)
 
 
+class BulkNextStepSerializer(serializers.Serializer):
+    """DEC-183 : plusieurs commandes à faire passer à l'étape suivante."""
+
+    order_ids = serializers.ListField(child=serializers.UUIDField(), min_length=1, max_length=200)
+    carrier_kind = serializers.ChoiceField(Order.CarrierKind.choices, required=False)
+    carrier_name = serializers.CharField(max_length=120, required=False, allow_blank=True)
+
+
+class QuickSettleSerializer(serializers.Serializer):
+    """DEC-183 : « Livrée et payée ». Hors de Dakar, moyen et référence du paiement reçu."""
+
+    wallet = serializers.ChoiceField(
+        SellerProfile.PayoutWallet.choices, required=False, allow_blank=True, default=""
+    )
+    provider_reference = serializers.CharField(
+        max_length=128, required=False, allow_blank=True, default=""
+    )
+
+
 class MissingItemsSerializer(serializers.Serializer):
     missing = KeptLineSerializer(many=True, allow_empty=False)
 
@@ -405,6 +424,54 @@ class AdminOrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
             "order.customer_returned",
             returned={str(i["product_id"]): i["quantity"] for i in payload.validated_data["items"]},
         )
+
+    # --- Commandes rapides (DEC-183) : admin et employé -------------------------------------
+
+    @extend_schema(
+        request=inline_serializer(
+            "BulkNextStepInput",
+            {
+                "order_ids": serializers.ListField(child=serializers.UUIDField(), max_length=200),
+                "carrier_kind": serializers.ChoiceField(Order.CarrierKind.choices, required=False),
+                "carrier_name": serializers.CharField(required=False, allow_blank=True),
+            },
+        ),
+        responses=inline_serializer(
+            "BulkNextStepResult",
+            {
+                "results": serializers.ListField(child=serializers.DictField()),
+            },
+        ),
+    )
+    @action(detail=False, methods=["post"], url_path="bulk-next-step")
+    def bulk_next_step(self, request):
+        from apps.orders.quick import advance_orders
+
+        payload = BulkNextStepSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        results = advance_orders(
+            data["order_ids"],
+            actor=request.user,
+            carrier_kind=data.get("carrier_kind", ""),
+            carrier_name=data.get("carrier_name", ""),
+        )
+        return Response({"results": results})
+
+    @extend_schema(request=QuickSettleSerializer, responses=AdminOrderSerializer)
+    @action(detail=True, methods=["post"], url_path="quick-settle")
+    def quick_settle(self, request, public_id=None):
+        from apps.orders.quick import quick_settle
+
+        payload = QuickSettleSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        order = self.get_object()
+        try:
+            order = quick_settle(order, actor=request.user, **payload.validated_data)
+        except OrderError as exc:
+            return _order_error(request, exc)
+        order.refresh_from_db()
+        return Response(AdminOrderSerializer(order).data)
 
     @extend_schema(request=MobilePaymentSerializer, responses=AdminOrderSerializer)
     @action(detail=True, methods=["post"], url_path="mobile-payment")

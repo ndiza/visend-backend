@@ -1225,6 +1225,73 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdminOrder'
           description: ''
+  /api/v1/admin/orders/{public_id}/quick-settle:
+    post:
+      operationId: v1_admin_orders_quick_settle_create
+      parameters:
+      - in: query
+        name: carrier
+        schema:
+          type: string
+        description: Nom du livreur ou du transporteur
+      - in: path
+        name: public_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: refused_return_pending
+        schema:
+          type: string
+          enum:
+          - 'true'
+        description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Client (nom, bout de téléphone) ou vendeur
+      - in: query
+        name: seller
+        schema:
+          type: string
+        description: Identifiant public du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      - in: query
+        name: zone
+        schema:
+          type: string
+          enum:
+          - dakar
+          - outside
+        description: Dakar ou hors Dakar
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuickSettle'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/QuickSettle'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/QuickSettle'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrder'
+          description: ''
   /api/v1/admin/orders/{public_id}/refused-return:
     post:
       operationId: v1_admin_orders_refused_return_create
@@ -1350,6 +1417,68 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AdminOrder'
+          description: ''
+  /api/v1/admin/orders/bulk-next-step:
+    post:
+      operationId: v1_admin_orders_bulk_next_step_create
+      parameters:
+      - in: query
+        name: carrier
+        schema:
+          type: string
+        description: Nom du livreur ou du transporteur
+      - in: query
+        name: refused_return_pending
+        schema:
+          type: string
+          enum:
+          - 'true'
+        description: Produits refusés (livraison partielle) attendus au dépôt
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Client (nom, bout de téléphone) ou vendeur
+      - in: query
+        name: seller
+        schema:
+          type: string
+        description: Identifiant public du vendeur
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filtrer par étape
+      - in: query
+        name: zone
+        schema:
+          type: string
+          enum:
+          - dakar
+          - outside
+        description: Dakar ou hors Dakar
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkNextStepInput'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BulkNextStepInput'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BulkNextStepInput'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkNextStepResult'
           description: ''
   /api/v1/admin/payouts:
     get:
@@ -4808,6 +4937,34 @@ components:
       required:
       - decision
       - response
+    BlankEnum:
+      enum:
+      - ''
+    BulkNextStepInput:
+      type: object
+      properties:
+        order_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          maxItems: 200
+        carrier_kind:
+          $ref: '#/components/schemas/CarrierKindEnum'
+        carrier_name:
+          type: string
+      required:
+      - order_ids
+    BulkNextStepResult:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+      required:
+      - results
     CarrierKindEnum:
       enum:
       - visend_courier
@@ -6266,6 +6423,20 @@ components:
             $ref: '#/components/schemas/_Plan'
       required:
       - plans
+    QuickSettle:
+      type: object
+      description: 'DEC-183 : « Livrée et payée ». Hors de Dakar, moyen et référence
+        du paiement reçu.'
+      properties:
+        wallet:
+          default: ''
+          oneOf:
+          - $ref: '#/components/schemas/PayoutWalletEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        provider_reference:
+          type: string
+          default: ''
+          maxLength: 128
     Quote:
       type: object
       properties:
